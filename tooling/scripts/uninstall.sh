@@ -48,19 +48,23 @@ fi
 
 metadata="${manifest}.meta.tsv"
 read_install_layout "$manifest" "$target_root" || fail "invalid installation metadata; restore it before removal"
+records="$(install_records "$manifest" "$MODE" "$target_root")" || fail "invalid project installation paths in $manifest"
 if [[ -f "$manifest" ]]; then
   previous_legacy_repo=""
   if [[ "$recorded_layout" == legacy ]]; then
-    previous_legacy_repo="$(legacy_recorded_repository "$manifest" "$target_root")"
+    previous_legacy_repo="$(legacy_recorded_repository "$records" "$target_root")"
   fi
   while IFS=$'\t' read -r target _ _; do
     [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
+    if [[ "$MODE" == project ]]; then
+      managed_target_parent "$target_root" "$target" || fail "unsafe project removal target: $target"
+    fi
     if [[ "$recorded_layout" == managed ]]; then
       managed_target_parent "$target_root" "$target" || fail "unsafe managed removal target: $target"
     else
       legacy_target_parent "$target_root" "$target" "$REPO_ROOT" "$previous_legacy_repo" || fail "unsafe legacy removal target: $target; check for a parent through .agents or a source checkout"
     fi
-  done < "$manifest"
+  done <<< "$records"
 fi
 
 echo "Mode: $MODE"
@@ -74,7 +78,7 @@ echo "Recorded targets:"
 while IFS=$'\t' read -r target source backup; do
   [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
   echo "  $target"
-done < "$manifest"
+done <<< "$records"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "Dry run: no changes made."
@@ -96,9 +100,9 @@ while IFS=$'\t' read -r target source backup; do
     fi
   else
     echo "Skipped modified or missing target: $target" >&2
-    printf '%s\t%s\t%s\n' "$target" "$source" "$backup" >> "$remaining"
+    write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" >> "$remaining"
   fi
-done < "$manifest"
+done <<< "$records"
 
 if [[ -s "$remaining" ]] && { [[ "$recorded_layout" != managed ]] || grep -Fvxq -- "$MANAGED_LEDGER_HEADER" "$remaining"; }; then
   mv "$remaining" "$manifest"

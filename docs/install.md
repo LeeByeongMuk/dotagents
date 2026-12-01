@@ -41,7 +41,7 @@ make doctor
 
 ### legacy 설치
 
-`make install-dry`는 `--global --force`의 변경을 미리 보여주고, `make install`은 이를 적용합니다. 충돌하는 기존 파일·디렉터리·링크를 같은 디렉터리의 타임스탬프가 붙은 경로로 백업한 뒤 교체합니다. 이후 Claude는 저장소의 `settings.json` 전체를 사용하므로 권한 확인을 생략하는 `bypassPermissions` 모드, 플러그인과 상태줄 설정도 적용됩니다. 상태줄은 claude-hud 플러그인이 설치되어 있을 때만 표시됩니다. Codex의 훅은 저장소의 `hooks.json`을 사용하며, Codex의 `config.toml`과 Gemini 사용자 설정은 각 호스트에서 관리합니다.
+`make install-dry`는 `--global --force`의 변경을 미리 보여주고, `make install`은 이를 적용합니다. 미리보기의 `Would back up and replace` 행에 표시된 기존 파일·디렉터리·링크를 같은 디렉터리의 타임스탬프가 붙은 경로로 백업한 뒤 교체합니다. 이후 Claude는 저장소의 `settings.json` 전체를 사용하므로 권한 확인을 생략하는 `bypassPermissions` 모드, 플러그인과 상태줄 설정도 적용됩니다. 상태줄은 claude-hud 플러그인이 설치되어 있을 때만 표시됩니다. Codex의 훅은 저장소의 `hooks.json`을 사용하며, Codex의 `config.toml`과 Gemini 사용자 설정은 각 호스트에서 관리합니다.
 
 ```bash
 make install-dry
@@ -75,7 +75,7 @@ make doctor
 
 managed 설치의 재설치에도 `--layout managed`를 명시합니다. `make install`은 legacy용이므로 기존 managed 설치 갱신에 사용하지 않습니다. 실제 홈에서 linked worktree나 다른 브랜치를 설치하려 하면 중단하고, dry-run에서는 경고만 표시합니다.
 
-설치기는 기존 기록에 있는 관리 링크를 새 원본으로 갱신합니다. 설치 목록에서 빠진 항목은 이전 원본을 가리키는 링크만 정리하고 기록된 백업을 복원합니다. 이 정리 과정에서 사용자가 바꾼 대상은 보존합니다. 현재 설치 대상과의 충돌은 선택한 방식과 `--force` 여부에 따라 처리합니다. 스킬 추가·제거의 원본 수정 절차는 [스킬 관리](../agents/skills/README.md)를 따릅니다.
+설치기는 연결할 원본 파일·디렉터리를 먼저 확인하고 기존 기록에 있는 관리 링크를 새 원본으로 갱신합니다. 기존 링크가 checkout 안을 가리켜도 기록이 없으면 충돌로 표시하며, `--force`로 교체하면 그 링크를 백업합니다. 설치 목록에서 빠진 항목은 이전 원본을 가리키는 링크만 정리하고 기록된 백업을 복원합니다. 이 정리 과정에서 사용자가 바꾸거나 지운 대상의 기록과 백업 경로는 이후에 복구할 수 있도록 유지합니다. 현재 설치 대상과의 충돌은 선택한 방식과 `--force` 여부에 따라 처리합니다. 스킬 추가·제거의 원본 수정 절차는 [스킬 관리](../agents/skills/README.md)를 따릅니다.
 
 ## 제거
 
@@ -99,7 +99,7 @@ managed 제거는 공유 디렉터리·외부 스킬·사용자 설정을 남깁
 
 - 전역 설치 기록: `${XDG_STATE_HOME:-$HOME/.local/state}/dotagents/install.tsv`
 - managed 추가 기록: 같은 위치의 `install.tsv.meta.tsv`
-- 프로젝트 링크 설치 기록: `<project>/.dotagents-install.tsv`
+- 프로젝트 링크 설치 기록: `<project>/.dotagents-install.tsv`. 대상과 백업을 프로젝트 상대 경로로 기록하므로 디렉터리 이동 후 새 위치에서 갱신하거나 제거할 수 있습니다. 이전 절대 경로 기록도 기존 설치 항목에서 프로젝트 루트를 식별해 현재 위치에 적용합니다.
 
 | 증상 | 확인할 내용 |
 | --- | --- |

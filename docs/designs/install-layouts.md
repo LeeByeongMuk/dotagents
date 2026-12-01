@@ -44,7 +44,7 @@ managed 설치는 다음 파일이 없을 때만 seed를 만듭니다.
 "$HOME"/.agents/hooks/commit-message/pre-tool-use.sh
 ```
 
-Codex seed는 `timeout: 30`도 포함합니다. doctor가 검사하는 필수 계약은 위 matcher·type·command의 정확한 등록이며 timeout은 검사하지 않습니다. 기존 설정의 다른 키나 다른 hook은 유지할 수 있습니다. 기존 일반 파일은 JSON이 비었거나 잘못되어도, `--force`로 재설치해도 덮어쓰거나 병합하지 않습니다. 기존 파일에 필수 등록이 없으면 doctor가 예시 경로와 수동 통합 방법을 알리고 실패합니다. 진단은 설정 내용이나 비밀 값을 출력하지 않습니다.
+Codex seed는 `timeout: 30`도 포함합니다. doctor는 설정이 JSON 객체 하나인지 확인한 뒤 훅 배열을 검사합니다. 필수 계약은 위 matcher·type·command의 정확한 등록이며 timeout은 검사하지 않습니다. 기존 설정의 다른 키나 다른 hook은 유지할 수 있습니다. 기존 일반 파일은 JSON이 비었거나 잘못되어도, `--force`로 재설치해도 덮어쓰거나 병합하지 않습니다. 기존 파일에 필수 등록이 없으면 doctor가 예시 경로와 수동 통합 방법을 알리고 실패합니다. 진단은 설정 내용이나 비밀 값을 출력하지 않습니다.
 
 설정 이름이 비어 있을 때만 완성된 seed를 하드 링크로 게시합니다. 설정 디렉터리가 있는 파일시스템에서 하드 링크를 지원해야 합니다. 게시 직전에 호스트가 일반 파일을 만들면 보존하고 설치를 계속합니다. 디렉터리나 심볼릭 링크가 생기면 그 경로를 보존하고 설치를 중단합니다.
 
@@ -69,7 +69,7 @@ target_root<TAB><설치 홈의 절대 경로>
 
 doctor는 managed metadata에 기록된 원본을 검사합니다. 명령을 실행한 checkout이나 임의의 실제 `~/.agents` 디렉터리에서 소유권을 추정하지 않습니다. ledger와 metadata 중 하나만 사라졌으면 설치·제거·진단이 실패하며 먼저 기록을 복구해야 합니다. 부분 제거로 수정된 대상만 ledger에 남아 있어도 managed 표식과 metadata를 보존합니다. 둘 다 지운 상태의 소유권을 복구하는 탐색기는 제공하지 않습니다.
 
-legacy는 sidecar 없이 기존 `.agents` ledger 행을 계속 사용합니다. ledger 없는 과거 설치는 `.agents`가 심볼릭 링크이며 원본의 `rules/git.md`가 있을 때 기존 방식으로 인식합니다. 단순히 같은 파일이 들어 있는 실제 공유 디렉터리는 설치로 간주하지 않습니다.
+legacy는 sidecar 없이 기존 `.agents` ledger 행을 계속 사용합니다. ledger 없는 과거 설치는 `.agents`가 심볼릭 링크이며 원본의 `rules/git.md`가 있을 때 기존 방식으로 인식합니다. 단순히 같은 파일이 들어 있는 실제 공유 디렉터리는 설치로 간주하지 않습니다. 부분 제거로 현재 홈의 다른 항목만 ledger에 남으면 doctor는 남은 기록 경로를 표시하고 실패합니다.
 
 전역에 설치된 `dotagents-promote`는 legacy `.agents` 링크 또는 managed ledger·metadata와 실제 rules 링크를 검증해 스킬을 제공하는 원본을 확인합니다. 승격 worktree는 이 원본이 `main`에 있는 주 체크아웃일 때 생성할 수 있습니다. [dotagents-promote 스킬](../../agents/skills/owned/dotagents-promote/SKILL.md)
 
