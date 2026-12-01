@@ -69,33 +69,49 @@ validate_profile_paths
 chezmoi_bin="${CHEZMOI_BIN:-chezmoi}"
 command -v "$chezmoi_bin" >/dev/null 2>&1 || fail "chezmoi is optional and not installed; see environment/README.md"
 
-if [[ "$command_name" == init ]]; then
-  [[ ! -e "$source_dir" && ! -L "$source_dir" ]] || fail "init requires a new source directory; existing source is preserved"
-  mkdir -p "$(dirname "$source_dir")"
-  mkdir "$source_dir"
-  trap 'rmdir "$source_dir" 2>/dev/null || true' EXIT
-  # A new source has no filesystem identity during preflight. Check again
-  # before any machine-local path is created, including alternate spellings.
-  validate_profile_paths
-  # An explicit config avoids reading another chezmoi profile. Never truncate it.
-  mkdir -p "$(dirname "$config")" "$(dirname "$state")" "$cache"
-  if [[ ! -e "$config" && ! -L "$config" ]]; then
-    (set -o noclobber; printf '%s\n' '# dotagents environment profile; no identity or secrets.' > "$config")
-  fi
-  cp -R "$SCRIPT_DIR/source/." "$source_dir"
-  trap - EXIT
-else
-  [[ -d "$source_dir" ]] || fail "source does not exist; run init first"
-  [[ -f "$config" ]] || fail "explicit config file does not exist; run init first"
-fi
-
 args=(
   --source "$source_dir" --destination "$destination" --config "$config"
   --persistent-state "$state" --cache "$cache" --working-tree "$source_dir"
   --mode file --no-pager --no-tty --use-builtin-diff --less-interactive --error-on-conflict
 )
+
+if [[ "$command_name" == init ]]; then
+  [[ ! -e "$source_dir" && ! -L "$source_dir" ]] || fail "init requires a new source directory; existing source is preserved"
+  source_parent="$(dirname "$source_dir")"
+  mkdir -p "$source_parent"
+  mkdir "$source_dir"
+  original_cwd="$PWD"
+  cd "$source_dir"
+  # The current directory pins the new source's identity, even if its name is
+  # replaced while chezmoi runs. Preserve a partial checkout for inspection.
+  recover_init() {
+    local recovery_dir
+    [[ ! -L "$source_dir" && . -ef "$source_dir" ]] || return 0
+    rmdir "$source_dir" 2>/dev/null && return 0
+    recovery_dir="$(mktemp -d "$source_parent/.dotagents-init.XXXXXX")" &&
+      mv "$source_dir" "$recovery_dir/source" || {
+        echo "error: incomplete initialization; inspect $source_dir before retrying" >&2
+        return 1
+      }
+    echo "Incomplete source saved in $recovery_dir/source; fix the error and retry init." >&2
+  }
+  trap recover_init EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  validate_profile_paths
+  mkdir -p "$(dirname "$config")" "$(dirname "$state")" "$cache"
+  if [[ ! -e "$config" && ! -L "$config" ]]; then
+    (set -o noclobber; printf '%s\n' '# dotagents environment profile; no identity or secrets.' > "$config")
+  fi
+  cp -R "$SCRIPT_DIR/source/." "$source_dir"
+  (cd "$original_cwd" && "$chezmoi_bin" "${args[@]}" --use-builtin-git=true init --config-path "$config")
+  trap - EXIT INT TERM
+  exit 0
+fi
+
+[[ -d "$source_dir" ]] || fail "source does not exist; run init first"
+[[ -f "$config" ]] || fail "explicit config file does not exist; run init first"
 case "$command_name" in
-  init) exec "$chezmoi_bin" "${args[@]}" --use-builtin-git=true init --config-path "$config" ;;
   preview) exec "$chezmoi_bin" "${args[@]}" diff ;;
   status) exec "$chezmoi_bin" "${args[@]}" status ;;
   apply) exec "$chezmoi_bin" "${args[@]}" apply ;;
