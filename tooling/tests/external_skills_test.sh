@@ -93,6 +93,26 @@ source = "agents/skills/owned/valid--name"
     run('install')
     assert before == (snapshot(state), snapshot(dest))
 
+    # Only exercise alternate spelling where the filesystem exposes that alias.
+    alternate_dest = root / 'DEST'
+    alternate_state = root / 'STATE'
+    if alternate_dest.is_dir() and alternate_dest.samefile(dest):
+        print('scenario: alternate-case directory selections preserve physical ownership')
+        (dest / 'nested').mkdir()
+        for chosen_dest, chosen_state in ((dest, alternate_dest), (dest, alternate_dest / 'nested'),
+                                          (alternate_dest / 'nested', dest)):
+            assert 'must not overlap' in run('install', '--apply', target=chosen_dest, cache=chosen_state, ok=False)
+        assert not list(state.iterdir()) and not list((dest / 'nested').iterdir())
+        run('install', '--apply', target=alternate_dest, cache=alternate_state)
+        records = list((state / 'installs').glob('*.json'))
+        assert len(records) == 1 and 'managed status=linked' in run('inspect')
+        (dest / 'external-sample').unlink()
+        run('install', '--apply')
+        assert records == list((state / 'installs').glob('*.json'))
+        run('remove', '--apply', target=alternate_dest, cache=alternate_state)
+        assert not records[0].exists() and not (dest / 'external-sample').is_symlink()
+        (dest / 'nested').rmdir()
+
     print('scenario: install exact old pin with complete supporting assets; repeat without remote HEAD')
     run('install', '--apply')
     target = dest / 'external-sample'
