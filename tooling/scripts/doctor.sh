@@ -52,7 +52,10 @@ else
     recorded_agents="$(awk -F '\t' -v target="$agents_target" '$1 == target { print $2; exit }' "$manifest")"
   fi
   installed_repo=""
-  if [[ -n "$recorded_agents" ]] && ! [[ -L "$agents_target" && "$agents_target" -ef "$recorded_agents" ]]; then
+  if [[ -z "$recorded_agents" && -f "$manifest" ]] && DOTAGENTS_TARGET_ROOT="$target_root" awk -F '\t' 'index($1, ENVIRON["DOTAGENTS_TARGET_ROOT"] "/") == 1 { found=1 } END { exit !found }' "$manifest"; then
+    echo "incomplete: install records remain in $manifest; resolve the preserved targets before switching layouts" >&2
+    link_issue=1
+  elif [[ -n "$recorded_agents" ]] && ! [[ -L "$agents_target" && "$agents_target" -ef "$recorded_agents" ]]; then
     if [[ -L "$agents_target" && ! -e "$agents_target" ]]; then
       echo "broken: managed .agents link ($agents_target); review the global install dry-run, then reinstall from the primary checkout" >&2
     elif [[ ! -e "$agents_target" && ! -L "$agents_target" ]]; then
@@ -107,8 +110,10 @@ if [[ -n "$installed_repo" ]]; then
       # Inspect only the required command and matcher; do not print config data.
       matcher=Bash
       [[ "$relative" != .codex/* ]] || matcher='^Bash$'
-      if [[ -f "$target" && ! -L "$target" ]] && jq -e --arg matcher "$matcher" --arg command '"$HOME"/.agents/hooks/commit-message/pre-tool-use.sh' '
-        any(.hooks.PreToolUse[]?; .matcher == $matcher and any(.hooks[]?; .type == "command" and .command == $command))
+      if [[ -f "$target" && ! -L "$target" ]] && jq -se --arg matcher "$matcher" --arg command '"$HOME"/.agents/hooks/commit-message/pre-tool-use.sh' '
+        length == 1 and (.[0].hooks.PreToolUse | type == "array" and
+          any(.[]; .matcher == $matcher and (.hooks | type == "array" and
+            any(.[]; .type == "command" and .command == $command))))
       ' "$target" >/dev/null 2>&1; then
         echo "ok: $label registration (user-owned $target)"
       else

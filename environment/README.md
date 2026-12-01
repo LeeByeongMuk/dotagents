@@ -32,7 +32,7 @@ profile_args=(
 ./environment/profile.sh preview "${profile_args[@]}"
 ```
 
-`init`은 새 source만 허용한다. 기존 source와 config는 덮어쓰지 않는다. config·state·cache는 source 밖의 프로필 전용 경로에 둔다. 기존 다른 chezmoi 프로필의 config를 재사용하면 그 hooks·자동화 설정도 적용될 수 있다. `preview`와 `status`는 destination에 프로필 조각을 적용하지 않지만 chezmoi 내부 상태 파일은 만들 수 있다.
+`init`은 새 source만 허용한다. 초기화가 실패하면 내용이 생긴 source를 같은 상위 디렉터리의 `.dotagents-init.*/source`에 보관하고 경로를 출력한다. 오류 원인을 해결한 뒤 같은 인자로 재시도할 수 있다. 기존 source와 config는 덮어쓰지 않는다. config·state·cache는 source 밖의 프로필 전용 경로에 둔다. 기존 다른 chezmoi 프로필의 config를 재사용하면 그 hooks·자동화 설정도 적용될 수 있다. `preview`와 `status`는 destination에 프로필 조각을 적용하지 않지만 chezmoi 내부 상태 파일은 만들 수 있다.
 
 diff를 검토한 뒤 다음 명령으로 임시 destination에 적용한다.
 

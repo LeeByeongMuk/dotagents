@@ -24,6 +24,7 @@ grep -Fq 'rules/git.md' "$REPO_ROOT/agents/adapters/gemini/GEMINI.md" || fail "g
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/dotagents-hooks.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 git init -q "$work/repo"
 repo="$work/repo"
 
@@ -74,6 +75,16 @@ git -C "$repo" config --unset dotagents.commitCheck
 touch "$repo/.gitlint"
 expect_msg 0 'project linter wins'
 rm "$repo/.gitlint"
+for marker in .commitlintrc.cjs .commitlintrc.mts commitlint.config.cts; do
+  touch "$repo/$marker"
+  expect_msg 0 'ops: rotate logs'
+  rm "$repo/$marker"
+done
+printf '%s\n' '{"commitlint":{"rules":{"type-enum":[2,"always",["ops"]]}}}' > "$repo/package.json"
+expect_cmd 0 'git commit -m "ops: rotate logs"'
+printf '%s\n' '{"devDependencies":{"@commitlint/cli":"*"}}' > "$repo/package.json"
+expect_msg 1 'ops: rotate logs'
+rm "$repo/package.json"
 mkdir "$repo/.husky"
 touch "$repo/.husky/commit-msg"
 expect_msg 0 'project Husky policy wins'
@@ -177,6 +188,28 @@ expect_cmd 2 'git commit -m "feat: x" -m "This commit introduces things"'
 expect_cmd 2 $'git commit -m "$(cat <<\'EOF\'\nAdd thing\nEOF\n)"'
 expect_cmd 2 'git commit'
 expect_cmd 2 'git commit -F missing.txt'
+
+# Validate each commit independently, including after one that reuses a message.
+expect_cmd 2 'git commit -m "fix: handle timeout" && git commit -m "Fix timeout"'
+expect_cmd 2 'git commit --amend --no-edit; git commit -m "Fix timeout"'
+expect_cmd 0 'git commit -m "fix: handle timeout" && printf "done -m robust"'
+expect_cmd 2 'git commit && echo -m "fix: unrelated message"'
+expect_cmd 2 'git commit --amend --no-edit -m "Fix timeout"'
+expect_cmd 0 'git commit -m "fix: quote ; and && inside messages"'
+expect_cmd 2 'git commit -am"mfix: wrong header"'
+expect_cmd 0 'git commit -m"fix: handle m options"'
+expect_cmd 0 $'echo << \necho done'
+expect_cmd 0 $'echo << END\ngit commit -m "not a command"'
+expect_cmd 2 'git commit -m "Fix timeout" -- --no-edit'
+expect_cmd 2 $'git commit -F - << \'MSG\'\nfix: valid change\nMSG\ngit commit -m "Fix timeout"'
+expect_cmd 0 $'git commit -F - << \'MSG\'\nfix: valid change\nMSG'
+expect_cmd 2 $'git commit -F - << "MSG"\nFix timeout\nMSG'
+expect_cmd 0 $'git commit -F - <<- MSG\n\tfix: valid change\n\tMSG'
+expect_cmd 0 $'echo "<<EXAMPLE"\ngit commit -m "fix: include a literal marker"'
+expect_cmd 2 $'echo "<<EXAMPLE"\ngit commit -m "Fix timeout"'
+expect_cmd 0 $'git commit -m "$(cat << \'MSG\'\nfix: valid change\nMSG\n)"'
+expect_cmd 2 $'git commit -m "$(cat << \'MSG\'\nFix timeout\nMSG\n)"'
+expect_cmd 0 $'cat << END; git commit -F - << MSG\nFix timeout\nEND\nfix: valid change\nMSG'
 
 # A long non-Git command should fit the host's 30-second hook budget on Bash
 # 3.2. Include the words "git commit" in plain data and verify a following

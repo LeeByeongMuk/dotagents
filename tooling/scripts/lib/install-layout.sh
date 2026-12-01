@@ -70,10 +70,61 @@ legacy_target_parent() {
   [[ -z "$previous_repo" ]] || ! path_is_within "$previous_repo" "$parent"
 }
 
-legacy_recorded_repository() {
-  local manifest="$1" root="$2" agents
+# The project ledger travels with the project. Expand its relative entries for
+# filesystem operations. Older ledgers used absolute paths: recover their root
+# from a known installation target, never access the old location itself.
+install_records() {
+  local manifest="$1" mode="$2" root="$3"
   [[ -f "$manifest" ]] || return 0
-  agents="$(awk -F '\t' -v target="$root/.agents" '$1 == target { print $2; exit }' "$manifest")"
+  if [[ "$mode" != project ]]; then
+    cat "$manifest"
+    return
+  fi
+  DOTAGENTS_PROJECT_ROOT="$root" awk -F '\t' '
+    BEGIN { root=ENVIRON["DOTAGENTS_PROJECT_ROOT"]; OFS="\t" }
+    FNR == NR {
+      if ($1 ~ /\/\.agents$/) old_root=substr($1, 1, length($1)-8)
+      else if (!fallback && match($1, /\/(AGENTS\.md|CLAUDE\.md|GEMINI\.md|\.claude\/skills\/[a-z0-9-]+)$/))
+        fallback=substr($1, 1, RSTART-1)
+      next
+    }
+    function local_path(path,   prefix) {
+      if (path ~ /^\//) {
+        prefix=(old_root ? old_root : fallback)
+        if (prefix == "") prefix=root
+        if (!prefix || index(path, prefix "/") != 1) return ""
+        path=substr(path, length(prefix)+2)
+      }
+      if (path == "" || path ~ /(^|\/)\.\.?(\/|$)/ || path ~ /\/\/|^\/|\/$/) return ""
+      return root "/" path
+    }
+    {
+      target=local_path($1)
+      backup=(($3 == "" || $3 == "-") ? "-" : local_path($3))
+      if (NF != 3 || !target || $2 !~ /^\// || !backup) exit 1
+      if (backup != "-") {
+        parent=target; sub(/[^\/]+$/, "", parent)
+        backup_parent=backup; sub(/[^\/]+$/, "", backup_parent)
+        if (parent != backup_parent || backup == target) exit 1
+      }
+      print target, $2, backup
+    }
+  ' "$manifest" "$manifest"
+}
+
+# Parameters are the layout scope, installation root and expanded row fields.
+write_install_row() {
+  local mode="$1" root="$2" target="$3" source="$4" backup="$5"
+  if [[ "$mode" == project ]]; then
+    target="${target#"$root"/}"
+    backup="${backup#"$root"/}"
+  fi
+  printf '%s\t%s\t%s\n' "$target" "$source" "$backup"
+}
+
+legacy_recorded_repository() {
+  local records="$1" root="$2" agents
+  agents="$(DOTAGENTS_ROOT_LINK="$root/.agents" awk -F '\t' '$1 == ENVIRON["DOTAGENTS_ROOT_LINK"] { print $2; exit }' <<< "$records")"
   if [[ "$agents" == /*/agents ]]; then
     printf '%s\n' "${agents%/agents}"
   fi

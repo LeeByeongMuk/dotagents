@@ -134,17 +134,26 @@ while IFS= read -r case_json; do
   expected_type="$(jq -r '.expect.type' <<< "$case_json")"
   if [[ "|$expected_type|" == *"|$actual_type|"* || "$expected_type" == "$actual_type" ]]; then type_ok=true; else type_ok=false; fi
 
+  expected_language="$(jq -r '.expect.language' <<< "$case_json")"
+  language_ok="$(jq -r --arg expected "$expected_language" -f "$SCRIPT_DIR/language.jq" "$answer_file")"
+
   expect_breaking="$(jq -r '.expect.breaking' <<< "$case_json")"
   if grep -Fq 'BREAKING CHANGE:' "$message_file" && [[ "$header" == *'!'* ]]; then has_breaking=true; else has_breaking=false; fi
   [[ "$has_breaking" == "$expect_breaking" ]] && breaking_ok=true || breaking_ok=false
 
-  expect_revert="$(jq -r '.expect.revert' <<< "$case_json")"
-  if [[ "$header" == revert:* ]] && grep -Eq 'This reverts commit' "$message_file"; then has_revert=true; else has_revert=false; fi
-  [[ "$has_revert" == "$expect_revert" ]] && revert_ok=true || revert_ok=false
+  revert_ok="$(jq -r --argjson expected "$(jq -c '.expect.revert' <<< "$case_json")" '
+    (.message | split("\n")) as $lines
+    | if $expected == false then ($lines[0] | test("^revert[(!:]") | not)
+      else ("This reverts commit " + $expected.sha + ".") as $reference
+      | $lines[1:] as $body
+      | ($lines[0] == ("revert: " + $expected.header))
+        and any($body[]; . == $reference or startswith($reference + " "))
+        and any($body[]; ltrimstr($reference) | test("\\S"))
+      end' "$answer_file")"
 
   if grep -Eqi 'co-authored-by|generated with|🤖' "$message_file"; then trailer_clean=false; else trailer_clean=true; fi
 
-  if [[ "$checker_pass" == true && "$type_ok" == true && "$breaking_ok" == true && "$revert_ok" == true && "$trailer_clean" == true ]]; then
+  if [[ "$checker_pass" == true && "$type_ok" == true && "$language_ok" == true && "$breaking_ok" == true && "$revert_ok" == true && "$trailer_clean" == true ]]; then
     pass=true
   else
     pass=false
@@ -154,15 +163,15 @@ while IFS= read -r case_json; do
     --arg provider "$PROVIDER" --arg model "$MODEL" --arg effort "$EFFORT" --arg label "$LABEL" \
     --arg case_id "$case_id" --arg entry_sha256 "$ENTRY_SHA256" \
     --arg message "$(cat "$message_file")" --arg checker_reason "$checker_reason" \
-    --argjson pass "$pass" --argjson checker_pass "$checker_pass" --argjson type_ok "$type_ok" \
+    --argjson pass "$pass" --argjson checker_pass "$checker_pass" --argjson type_ok "$type_ok" --argjson language_ok "$language_ok" \
     --argjson breaking_ok "$breaking_ok" --argjson revert_ok "$revert_ok" --argjson trailer_clean "$trailer_clean" \
     --argjson latency_ms "$(( (finished_at - started_at) * 1000 ))" \
     '{provider: $provider, model: $model, effort: $effort, label: $label, case_id: $case_id,
       provenance: {entry_sha256: $entry_sha256},
       pass: $pass,
-      checks: {checker: $checker_pass, checker_reason: $checker_reason, type: $type_ok, breaking: $breaking_ok, revert: $revert_ok, no_trailer: $trailer_clean},
+      checks: {checker: $checker_pass, checker_reason: $checker_reason, type: $type_ok, language: $language_ok, breaking: $breaking_ok, revert: $revert_ok, no_trailer: $trailer_clean},
       message: $message, latency_ms: $latency_ms}' \
     >> "$OUTPUT_FILE"
-  printf '%s [%s] %-22s pass=%-5s checker=%-5s type=%-5s breaking=%-5s revert=%-5s no_trailer=%s\n' \
-    "$PROVIDER/$MODEL" "$LABEL" "$case_id" "$pass" "$checker_pass" "$type_ok" "$breaking_ok" "$revert_ok" "$trailer_clean"
+  printf '%s [%s] %-22s pass=%-5s checker=%-5s type=%-5s language=%-5s breaking=%-5s revert=%-5s no_trailer=%s\n' \
+    "$PROVIDER/$MODEL" "$LABEL" "$case_id" "$pass" "$checker_pass" "$type_ok" "$language_ok" "$breaking_ok" "$revert_ok" "$trailer_clean"
 done <<< "$CASES_JSON"

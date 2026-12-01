@@ -62,11 +62,9 @@ else
   manifest="$target_root/.dotagents-install.tsv"
 fi
 
-if [[ "$LAYOUT" == managed ]]; then
-  for path in "$target_root" "$REPO_ROOT"; do
-    [[ "$path" != *$'\t'* && "$path" != *$'\n'* && "$path" != *'|'* ]] || fail "managed paths cannot contain tabs, newlines or pipes"
-  done
-fi
+for path in "$target_root" "$REPO_ROOT"; do
+  [[ "$path" != *$'\t'* && "$path" != *$'\n'* && "$path" != *'|'* ]] || fail "installation paths cannot contain tabs, newlines or pipes"
+done
 metadata="${manifest}.meta.tsv"
 read_install_layout "$manifest" "$target_root" || fail "invalid installation metadata; restore it before continuing"
 if [[ "$MODE" == global ]]; then
@@ -77,14 +75,19 @@ if [[ "$MODE" == global ]]; then
     fail "managed layout refuses a symbolic .agents root; uninstall/review the legacy layout first"
   fi
 fi
+records="$(install_records "$manifest" "$MODE" "$target_root")" || fail "invalid project installation paths in $manifest"
 previous_legacy_repo=""
 if [[ "$LAYOUT" == legacy ]]; then
-  previous_legacy_repo="$(legacy_recorded_repository "$manifest" "$target_root")"
+  previous_legacy_repo="$(legacy_recorded_repository "$records" "$target_root")"
 fi
 entries=()
 seeds=()
 fixed="$(fixed_install_entries "$MODE" "$LAYOUT" "$REPO_ROOT/agents")"
 while IFS='|' read -r relative source kind label; do
+  case "$kind:$relative" in
+    root:*|link:.agents/*) [[ -d "$source" ]] || fail "missing installation source directory: $source" ;;
+    *) [[ -f "$source" ]] || fail "missing installation source file: $source" ;;
+  esac
   if [[ "$kind" == seed ]]; then
     seeds+=("$target_root/$relative|$source")
   else
@@ -157,13 +160,12 @@ done
 if [[ "$LAYOUT" == managed ]]; then
   for entry in "${seeds[@]}"; do
     validate_target_parent "${entry%%|*}"
-    [[ -f "${entry#*|}" ]] || fail "missing hook seed source: ${entry#*|}"
     validate_seed_target "${entry%%|*}"
   done
   if [[ -f "$manifest" ]]; then
     while IFS=$'\t' read -r target _ _; do
       [[ -z "$target" || "$target" == "$MANAGED_LEDGER_HEADER" ]] || validate_target_parent "$target"
-    done < "$manifest"
+    done <<< "$records"
   fi
 fi
 
@@ -182,19 +184,19 @@ fi
 previous_source() {
   local wanted="$1"
   [[ -f "$manifest" ]] || return 1
-  awk -F '\t' -v target="$wanted" '$1 == target { print $2; found=1; exit } END { if (!found) exit 1 }' "$manifest"
+  DOTAGENTS_TARGET="$wanted" awk -F '\t' '$1 == ENVIRON["DOTAGENTS_TARGET"] { print $2; found=1; exit } END { if (!found) exit 1 }' <<< "$records"
 }
 
 previous_backup() {
   local wanted="$1"
   [[ -f "$manifest" ]] || return 1
-  awk -F '\t' -v target="$wanted" '$1 == target { print $3; found=1; exit } END { if (!found) exit 1 }' "$manifest"
+  DOTAGENTS_TARGET="$wanted" awk -F '\t' '$1 == ENVIRON["DOTAGENTS_TARGET"] { print $3; found=1; exit } END { if (!found) exit 1 }' <<< "$records"
 }
 
 is_managed_link() {
   local target="$1" current="$2" recorded
   recorded="$(previous_source "$target" 2>/dev/null || true)"
-  [[ -n "$recorded" && "$current" == "$recorded" ]] || [[ "$LAYOUT" == legacy && "$current" == "$REPO_ROOT"/* ]]
+  [[ -n "$recorded" && "$current" == "$recorded" ]]
 }
 
 is_current_target() {
@@ -211,12 +213,10 @@ if [[ -f "$manifest" ]]; then
   while IFS=$'\t' read -r target _ _; do
     [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
     if ! is_current_target "$target"; then
-      if [[ "$LAYOUT" == legacy ]]; then
-        legacy_target_parent "$target_root" "$target" "$REPO_ROOT" "$previous_legacy_repo" || fail "unsafe legacy retirement target: $target; check for a parent through .agents or a source checkout"
-      fi
+      validate_target_parent "$target"
       retired+=("$target")
     fi
-  done < "$manifest"
+  done <<< "$records"
 fi
 if [[ ${#retired[@]} -gt 0 ]]; then
   echo "Retired targets to remove:"
@@ -236,7 +236,12 @@ done
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   if [[ ${#conflicts[@]} -gt 0 ]]; then
-    echo "Dry run: ${#conflicts[@]} conflict(s) found; a real run would stop unless --force is used."
+    echo "Dry run: ${#conflicts[@]} conflict(s) found."
+    if [[ "$FORCE" -eq 1 ]]; then
+      printf 'Would back up and replace: %s\n' "${conflicts[@]}"
+    else
+      printf 'Conflict (installation would stop): %s\n' "${conflicts[@]}"
+    fi
   fi
   echo "Dry run: no changes made."
   exit 0
@@ -363,21 +368,23 @@ for entry in "${entries[@]}"; do
     current="$(readlink "$target")"
     if is_managed_link "$target" "$current"; then
       if [[ "$current" == "$source" ]]; then
-        printf '%s\t%s\t%s\n' "$target" "$source" "$backup" >> "$temp_manifest"
+        write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" >> "$temp_manifest"
         continue
       fi
       move_for_install "$target" "$transaction_dir/link.${#undo_kind[@]}"
     else
+      [[ "$FORCE" -eq 1 ]] || fail "conflict before installing link: $target"
       backup_target "$target"
     fi
   elif [[ -e "$target" ]]; then
+    [[ "$FORCE" -eq 1 ]] || fail "conflict before installing link: $target"
     backup_target "$target"
   fi
 
   mkdir -p "$(dirname "$target")"
   undo_kind+=("link") undo_from+=("$source") undo_to+=("$target")
   ln -s "$source" "$target"
-  printf '%s\t%s\t%s\n' "$target" "$source" "$backup" >> "$temp_manifest"
+  write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" >> "$temp_manifest"
 done
 
 # Remove retired links and restore the backups they replaced, as uninstall
@@ -397,6 +404,7 @@ if [[ ${#retired[@]} -gt 0 ]]; then
         echo "Restored backup: $target"
       fi
     else
+      write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" >> "$temp_manifest"
       echo "Left retired target that changed after install: $target" >&2
     fi
   done

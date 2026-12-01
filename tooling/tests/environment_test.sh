@@ -79,6 +79,23 @@ grep -Fq 'overlaps the deployment directory' "$TEST_ROOT/error" || fail 'deploym
 [[ ! -e "$overlap_source" && ! -e "$TEST_ROOT/destination/.config" ]] || fail 'overlap validation mutated source or destination'
 cmp -s "$ENVIRONMENT_TEST_ARGS" "$TEST_ROOT/previous-args" || fail 'overlap invoked chezmoi'
 
+echo 'scenario: failed initialization preserves partial source and permits a retry'
+retry_dir="$TEST_ROOT/retry"
+mkdir "$retry_dir"
+retry_args=(--source "$retry_dir/source" --destination "$TEST_ROOT/destination"
+  --config "$TEST_ROOT/config.toml" --state "$retry_dir/state/db" --cache "$retry_dir/cache")
+if CHEZMOI_BIN=false "$profile" init "${retry_args[@]}" > "$TEST_ROOT/error" 2>&1; then
+  fail 'failed engine reported successful initialization'
+fi
+[[ ! -e "$retry_dir/source" ]] || fail 'failed source occupies the retry path'
+saved=("$retry_dir"/.dotagents-init.*/source)
+cmp "$REPO_ROOT/environment/source/dot_config/dotagents-environment/git.inc" \
+  "${saved[0]}/dot_config/dotagents-environment/git.inc" || fail 'partial source was lost'
+grep -Fq "${saved[0]}" "$TEST_ROOT/error" || fail 'missing partial source location'
+CHEZMOI_BIN="$TEST_ROOT/chezmoi-stub" "$profile" init "${retry_args[@]}"
+[[ -d "$retry_dir/source" && -d "${saved[0]}" ]] || fail 'retry did not preserve both sources'
+grep -Fxq '# user-selected config' "$TEST_ROOT/config.toml" || fail 'retry replaced the existing config'
+
 echo 'scenario: shell defaults preserve choices and add local bin only once'
 mkdir -p "$TEST_ROOT/shell-home/.local/bin"
 HOME="$TEST_ROOT/shell-home" bash -c '

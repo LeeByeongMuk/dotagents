@@ -41,7 +41,7 @@ dotagents 저장소에서 기존 프로젝트 디렉터리를 명시한다.
 
 지원하는 템플릿은 `generic`, `nextjs`다. 지정한 유형을 자동 판정하거나 스택·패키지 매니저·의존성을 선택하지 않는다. 적용하면 빠진 파일만 추가한다.
 
-FSD를 실제로 채택한 프로젝트만 [Next.js의 FSD 보조 안내](../agents/templates/nextjs/fsd-optional.md)를 참고한다.
+FSD를 채택한 프로젝트는 생성된 `AGENTS.md`에 실제 레이어와 공개 API 규칙을 기록한다. 추가 예시는 dotagents 원본 저장소에서 확인할 수 있다. [Next.js의 FSD 보조 안내](../agents/templates/nextjs/fsd-optional.md)
 
 | 로컬 파일 | 원본과 역할 |
 |---|---|

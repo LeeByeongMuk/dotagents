@@ -70,15 +70,22 @@ def guarded(path):
     return path
 
 
+def includes(directory, path):
+    # Both selections are existing directories. Compare directory identities
+    # up the ancestor chain, including case and Unicode aliases on macOS.
+    return any(directory.samefile(parent) for parent in (path, *path.parents))
+
+
 def selected_root(value):
     path = guarded(value)
     require(path.is_dir(), "destination and state directories must already exist")
     home = Path.home().resolve()
-    require(path != Path("/") and path != home, "root and home are not skill directories")
-    require(path != ROOT and ROOT not in path.parents and path not in ROOT.parents,
+    require(not path.samefile("/") and not (home.is_dir() and path.samefile(home)), "root and home are not skill directories")
+    require(not includes(path, ROOT) and not includes(ROOT, path),
             "dotagents source checkout and its ancestors are protected")
     source_common = common_directory(ROOT)
-    require(not source_common or common_directory(path) != source_common,
+    target_common = common_directory(path)
+    require(not source_common or not target_common or not source_common.samefile(target_common),
             "dotagents source repository and linked worktrees are protected")
     require(not any(part.casefold() == ".git" for part in path.parts), "Git metadata is protected")
     return path
@@ -276,6 +283,36 @@ def read_record(path):
     return path.read_bytes()
 
 
+def record_for_target(records, target):
+    def filename(path):
+        key = hashlib.sha256((str(path.parent) + "\0" + path.name).encode()).hexdigest()
+        return records / (key + ".json")
+
+    direct = filename(target)
+    if os.path.lexists(direct):
+        return direct, target
+
+    # Version 1 records were keyed by the original spelling. Retain their key
+    # when the same directory is selected through another filesystem spelling.
+    for candidate in records.glob("*.json"):
+        if candidate.is_symlink() or not candidate.is_file():
+            continue
+        try:
+            record = json.loads(candidate.read_bytes())
+        except (ValueError, FileNotFoundError):
+            continue
+        if not isinstance(record, dict) or record.get("skill") != target.name:
+            continue
+        if not isinstance(record.get("destination"), str):
+            continue
+        previous = Path(record["destination"])
+        if (previous.is_absolute() and previous.name == target.name and candidate == filename(previous)
+                and previous.parent.is_dir() and previous.parent.samefile(target.parent)):
+            guarded(previous.parent)
+            return candidate, previous
+    return direct, target
+
+
 @contextmanager
 def mutation_lock(path):
     # Defer handled signals until a successful mkdir has registered cleanup.
@@ -335,12 +372,11 @@ def main():
     require(args.host and (args.action == "remove" or args.host in skill.get("hosts", [])), "choose a supported --host")
     require(args.dest and args.state_dir, "--dest and --state-dir are required")
     dest, state = selected_root(args.dest), selected_root(args.state_dir)
-    require(dest != state and not dest.is_relative_to(state) and not state.is_relative_to(dest),
+    require(not includes(dest, state) and not includes(state, dest),
             "destination and state must not overlap")
     target = dest / args.skill
     records = guarded(state / "installs")
-    key = hashlib.sha256((str(dest) + "\0" + args.skill).encode()).hexdigest()
-    record_path = records / (key + ".json")
+    record_path, target = record_for_target(records, target)
     record_bytes = read_record(record_path)
     record = json.loads(record_bytes) if record_bytes is not None else None
     require(record is None or (isinstance(record, dict) and record), "invalid install record")
@@ -352,14 +388,21 @@ def main():
         old_cache = cache_path(state, record["source_id"], record["revision"])
         old_path = safe_relative(record["path"])
         expected = old_cache / "payload" / old_path.parent
-        require(record.get("target") == str(expected), "unsafe install record target")
+        # The live link stores the state directory's original spelling. Only
+        # that prefix may vary; the complete path inside the cache must match.
+        recorded = Path(record["target"])
+        suffix = expected.relative_to(state)
+        require(recorded.is_absolute() and recorded.parts[-len(suffix.parts):] == suffix.parts,
+                "unsafe install record target")
+        recorded_state = guarded(recorded.parents[len(suffix.parts) - 1])
+        require(recorded_state.samefile(state), "unsafe install record target")
         old_url = source_url(record["url"], check_local=False)
         if not args.apply:
             verify_cache(old_cache, record["source_id"], old_url, record["revision"], record["digest"])
         if os.path.lexists(target):
-            require(target.is_symlink() and os.readlink(target) == str(expected),
+            require(target.is_symlink() and os.readlink(target) == str(recorded),
                     "managed target was replaced; preserved")
-            previous = str(expected)
+            previous = str(recorded)
         status = "linked" if previous is not None else "missing"
         print(f"actual: managed status={status} host={args.host} revision={record['revision']} target={target}")
     else:

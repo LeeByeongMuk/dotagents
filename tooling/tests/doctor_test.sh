@@ -222,4 +222,10 @@ while IFS=$'\t' read -r target source _; do
 done < "$installed_state/dotagents/install.tsv"
 run_installed_doctor || fail "doctor rejected the restored global install"
 
+unlink "$installed_home/.codex/AGENTS.md"
+printf '%s\n' 'user rules' > "$installed_home/.codex/AGENTS.md"
+DOTAGENTS_HOME="$installed_home" XDG_STATE_HOME="$installed_state" "$REPO_ROOT/tooling/scripts/uninstall.sh" --global >/dev/null
+! run_installed_doctor || fail 'doctor accepted a partial uninstall with only a host record'
+grep -Fq "records remain in $installed_state/dotagents/install.tsv" "$TEST_ROOT/output" || fail 'partial removal did not identify the ledger'
+
 echo "All doctor scenarios passed."

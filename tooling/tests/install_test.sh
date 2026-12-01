@@ -327,14 +327,14 @@ mkdir -p "$upgrade_project"
 printf '%s\n' 'rules before the first install' > "$upgrade_project/AGENTS.md"
 "$REPO_ROOT/tooling/scripts/install.sh" --project "$upgrade_project" --force >/dev/null
 cp "$upgrade_project/.dotagents-install.tsv" "$TEST_ROOT/upgrade-manifest"
-upgrade_backup="$(awk -F '\t' -v target="$upgrade_project/AGENTS.md" '$1 == target { print $3 }' "$TEST_ROOT/upgrade-manifest")"
+upgrade_backup="$upgrade_project/$(awk -F '\t' '$1 == "AGENTS.md" { print $3 }' "$TEST_ROOT/upgrade-manifest")"
 if PATH="$failure_bin:$PATH" INSTALL_TEST_FAIL_TARGET="$upgrade_project/CLAUDE.md" \
   "$moved_repo/tooling/scripts/install.sh" --project "$upgrade_project" >/dev/null 2>&1; then
   fail "injected upgrade failure should stop the install"
 fi
 cmp -s "$upgrade_project/.dotagents-install.tsv" "$TEST_ROOT/upgrade-manifest" || fail "failed upgrade changed the previous manifest"
 while IFS=$'\t' read -r target source _; do
-  [[ "$(readlink "$target")" == "$source" ]] || fail "failed upgrade did not restore managed link: $target"
+  [[ "$(readlink "$upgrade_project/$target")" == "$source" ]] || fail "failed upgrade did not restore managed link: $target"
 done < "$TEST_ROOT/upgrade-manifest"
 grep -q 'rules before the first install' "$upgrade_backup" || fail "failed upgrade changed an existing backup"
 ! compgen -G "$upgrade_project/.dotagents-install.tsv.transaction.*" >/dev/null || fail "failed upgrade left transaction files"
@@ -378,5 +378,55 @@ fi
 grep -q 'current project rules' "$collision_project/AGENTS.md" || fail "backup collision lost the current original"
 grep -q 'older project rules' "$collision_backup" || fail "backup collision overwrote an older backup"
 [[ ! -e "$collision_backup.1" ]] || fail "backup collision left an orphaned backup"
+
+echo 'scenario: unrecorded internal links require a backup and survive project moves'
+for format in relative absolute; do
+  old_project="$TEST_ROOT/project-$format"
+  new_project="$TEST_ROOT/moved-$format"
+  original="$REPO_ROOT/agents/templates/nextjs/AGENTS.md"
+  mkdir "$old_project"
+  ln -s "$original" "$old_project/AGENTS.md"
+  "$REPO_ROOT/tooling/scripts/install.sh" --project "$old_project" --dry-run > "$TEST_ROOT/preview"
+  grep -Fxq "Conflict (installation would stop): $old_project/AGENTS.md" "$TEST_ROOT/preview" || fail 'preview did not identify the conflicting link'
+  "$REPO_ROOT/tooling/scripts/install.sh" --project "$old_project" --dry-run --force > "$TEST_ROOT/preview"
+  grep -Fxq "Would back up and replace: $old_project/AGENTS.md" "$TEST_ROOT/preview" || fail 'force preview did not name the backup target'
+  ! "$REPO_ROOT/tooling/scripts/install.sh" --project "$old_project" >/dev/null 2>&1 || fail 'unrecorded user link was adopted'
+  [[ "$(readlink "$old_project/AGENTS.md")" == "$original" ]] || fail 'conflict changed user instructions'
+  "$REPO_ROOT/tooling/scripts/install.sh" --project "$old_project" --force >/dev/null
+  if [[ "$format" == absolute ]]; then
+    ledger="$old_project/.dotagents-install.tsv"
+    awk -F '\t' -v root="$old_project/" 'BEGIN { OFS="\t" } { $1=root $1; if ($3 != "-") $3=root $3; print }' "$ledger" > "$ledger.old"
+    mv "$ledger.old" "$ledger"
+  fi
+  mv "$old_project" "$new_project"
+  # Direct cleanup of an old moved ledger and reinstallation from a new-style
+  # ledger must both use the destination project for target and backup names.
+  if [[ "$format" == relative ]]; then
+    "$REPO_ROOT/tooling/scripts/install.sh" --project "$new_project" >/dev/null
+  fi
+  "$REPO_ROOT/tooling/scripts/uninstall.sh" --project "$new_project" >/dev/null
+  [[ "$(readlink "$new_project/AGENTS.md")" == "$original" && ! -e "$new_project/.dotagents-install.tsv" ]] || fail 'moved project did not restore user instructions'
+done
+
+echo 'scenario: damaged source is rejected before replacing working instructions'
+mv "$moved_repo/dist/codex/AGENTS.md" "$TEST_ROOT/missing-host-entry"
+! "$moved_repo/tooling/scripts/install.sh" --project "$new_project" --force > "$TEST_ROOT/source-error" 2>&1 || fail 'install accepted missing host file'
+grep -Fq "$moved_repo/dist/codex/AGENTS.md" "$TEST_ROOT/source-error" || fail 'missing host file not named'
+[[ "$(readlink "$new_project/AGENTS.md")" == "$original" && ! -e "$new_project/.agents" ]] || fail 'damaged source changed project'
+mv "$TEST_ROOT/missing-host-entry" "$moved_repo/dist/codex/AGENTS.md"
+
+echo 'scenario: retired user replacements retain their backup record until resolved'
+retired_target="$retired_project/previous-setting"
+retired_backup="$retired_project/previous-setting.backup"
+printf '%s\n' 'new local setting' > "$retired_target"
+printf '%s\n' 'original setting' > "$retired_backup"
+printf 'previous-setting\t%s\tprevious-setting.backup\n' "$REPO_ROOT/README.md" >> "$retired_project/.dotagents-install.tsv"
+"$REPO_ROOT/tooling/scripts/install.sh" --project "$retired_project" >/dev/null
+grep -Fq 'previous-setting.backup' "$retired_project/.dotagents-install.tsv" || fail 'retirement orphaned the backup record'
+grep -q 'new local setting' "$retired_target" || fail 'retirement changed the user replacement'
+mv "$retired_target" "$TEST_ROOT/user-setting"
+ln -s "$REPO_ROOT/README.md" "$retired_target"
+"$REPO_ROOT/tooling/scripts/uninstall.sh" --project "$retired_project" >/dev/null
+grep -q 'original setting' "$retired_target" || fail 'remaining backup could not be restored'
 
 echo "All install scenarios passed."

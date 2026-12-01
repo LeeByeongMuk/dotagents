@@ -50,6 +50,7 @@ echo 'scenario: explicit Next.js template does not select dependencies or tools'
 mkdir "$TEST_ROOT/nextjs"
 run 0 init "$TEST_ROOT/nextjs" --template nextjs --apply
 grep -Fq 'agents/templates/nextjs/AGENTS.md' "$TEST_ROOT/nextjs/AGENTS.md" || fail 'wrong template'
+grep -Fq 'agents/templates/nextjs/fsd-optional.md' "$TEST_ROOT/nextjs/AGENTS.md" || fail 'missing repository path for optional FSD guidance'
 [[ ! -e "$TEST_ROOT/nextjs/package.json" ]] || fail 'init created package configuration'
 
 echo 'scenario: existing instructions, context, docs and config remain byte-identical'

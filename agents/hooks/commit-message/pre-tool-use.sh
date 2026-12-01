@@ -10,45 +10,21 @@ command="$(printf '%s' "$input" | jq -r '.tool_input.command // empty')"
 cwd="$(printf '%s' "$input" | jq -r '.cwd // empty')"
 [[ -n "$command" ]] || exit 0
 
-# The lexer and awk share byte offsets. In particular, Bash 3.2 walks from
-# the start of a multibyte string for each substring operation.
+# Keep all source offsets in bytes, including on Bash 3.2.
 message_locale="${LC_ALL:-}"
 export LC_ALL=C
-
-# A heredoc body is data, not command text. Blank those lines out, preserving
-# offsets, so a `git commit` or an -m flag written inside a heredoc body is not
-# mistaken for the command being run.
-code_only="$(printf '%s\n' "$command" | awk '
-  {
-    if (in_body) {
-      probe = $0
-      sub(/^[[:space:]]+/, "", probe)
-      sub(/[[:space:]]+$/, "", probe)
-      if (probe == marker) { in_body = 0 }
-      gsub(/./, " ")
-      print
-      next
-    }
-    print
-    if (match($0, /<<-?['"'"'"]?[A-Za-z_][A-Za-z0-9_]*['"'"'"]?/)) {
-      marker = substr($0, RSTART, RLENGTH)
-      sub(/^<<-?/, "", marker)
-      gsub(/['"'"'"]/, "", marker)
-      in_body = 1
-    }
-  }')"
 
 block() {
   echo "$*" >&2
   exit 2
 }
 
-# Tokenize literal shell words without running the command. Preserve both the
-# decoded word and its source offsets; quote removal alone would split -C and
-# -F paths containing spaces. Expansions stay marked as nonliteral.
-words=() ends=() literals=() operators=()
+# Keep decoded shell words, operators and expansion flags separate so quoted
+# -C and -F paths stay intact without evaluating any shell commands.
+words=() literals=() operators=()
+pending_heredocs=() heredoc_bodies=() pending_count=0
 word="" quote="" active=0 literal=1 i=0 token_count=0
-code_length="${#code_only}"
+code_length="${#command}"
 blank_re='^[[:blank:]]+'
 single_quote_text_re="^[^']+"
 double_quote_text_re='^[^"\\$`]+'
@@ -60,14 +36,45 @@ refresh_scan() {
   scan_start="$i"
   scan_end=$((i + scan_size))
   # Include one lookahead byte for escapes and substitutions at the boundary.
-  scan="${code_only:$i:$((scan_size + 1))}"
+  scan="${command:$i:$((scan_size + 1))}"
 }
 push_word() {
   [[ "$active" -eq 1 ]] || return 0
-  words[token_count]="$word" ends[token_count]="$i"
+  words[token_count]="$word"
   literals[token_count]="$literal" operators[token_count]=0
   token_count=$((token_count + 1))
   word="" active=0 literal=1
+}
+# Read from the first byte of the body. The lexer resumes after the matching
+# delimiter, so shell-like text in a document never becomes command tokens.
+read_document() {
+  local marker="$1" strip_tabs="$2" start="$3" line offset="$3"
+  document="" document_end="$code_length"
+  while IFS= read -r line; do
+    offset=$((offset + ${#line} + 1))
+    if [[ "$strip_tabs" == '-' ]]; then line="${line#"${line%%[!$'\t']*}"}"; fi
+    if [[ "$line" == "$marker" ]]; then
+      document_end="$offset"
+      return 0
+    fi
+    document+="$line"$'\n'
+  done <<< "${command:$start}"
+  return 1
+}
+
+# The -m "$(cat <<'EOF' ... EOF)" form carries its message inside one
+# substitution. Decode this one form without executing any shell commands.
+cat_heredoc_re=$'^\\$\\([[:blank:]]*cat[[:blank:]]*<<(-?)[[:blank:]]*([\'"]?)([a-zA-Z_][a-zA-Z_0-9]*)([\'"]?)[[:blank:]]*\n'
+cat_close_re='^[[:space:]]*\)'
+read_cat_document() {
+  local start="$1" opener_size marker strip_tabs
+  [[ "${command:$start}" =~ $cat_heredoc_re ]] || return 1
+  [[ "${BASH_REMATCH[2]}" == "${BASH_REMATCH[4]}" ]] || return 1
+  opener_size="${#BASH_REMATCH[0]}" strip_tabs="${BASH_REMATCH[1]}" marker="${BASH_REMATCH[3]}"
+  read_document "$marker" "$strip_tabs" "$((start + opener_size))" || return 1
+  [[ "${command:$document_end}" =~ $cat_close_re ]] || return 1
+  i=$((document_end + ${#BASH_REMATCH[0]} - 1))
+  while [[ "$document" == *$'\n' ]]; do document="${document%$'\n'}"; done
 }
 # Keep substitutions opaque even when unquoted: their spaces and operators are
 # part of one nonliteral argument, never commands for this hook to execute.
@@ -103,8 +110,7 @@ while [[ "$i" -lt "$code_length" ]]; do
   [[ "$i" -lt "$scan_end" ]] || refresh_scan
   offset=$((i - scan_start))
   ch="${scan:$offset:1}" next="${scan:$((offset + 1)):1}"
-  # Heredoc bodies are blanked above to retain source offsets. Skip each run
-  # at once so a large file-writing command does not exhaust the hook timeout.
+  # Consume long literal runs together to fit the host hook timeout.
   if [[ "$quote" == "'" ]]; then
     if [[ "$ch" == "'" ]]; then
       quote=""
@@ -125,9 +131,15 @@ while [[ "$i" -lt "$code_length" ]]; do
     fi
   elif [[ "$ch" == '$' && "$next" == '(' || "$ch" == '`' ]]; then
     expansion_start="$i"
+    if [[ "$ch" == '$' ]] && read_cat_document "$i"; then
+      active=1 literal=0
+      word+="$document"
+      i=$((i + 1))
+      continue
+    fi
     if [[ "$ch" == '$' ]]; then skip_substitution '$('; else skip_substitution '`'; fi
     active=1 literal=0
-    word+="${code_only:$expansion_start:$((i - expansion_start + 1))}"
+    word+="${command:$expansion_start:$((i - expansion_start + 1))}"
   elif [[ "$quote" == '"' ]]; then
     if [[ "$ch" == '"' ]]; then
       quote=""
@@ -149,9 +161,35 @@ while [[ "$i" -lt "$code_length" ]]; do
     push_word
   elif [[ "$ch" == [\;\&\|\(\)\<\>] || "$ch" == $'\n' ]]; then
     push_word
-    words[token_count]="$ch" ends[token_count]="$((i + 1))"
+    operator="$ch"
+    if [[ "$ch" == '>' && "$next" == '>' ]]; then
+      i=$((i + 1)) operator='>>'
+    elif [[ "$ch" == '<' && "$next" == '<' ]]; then
+      i=$((i + 1)) operator='<<'
+      if [[ "${command:$((i + 1)):1}" == '-' ]]; then i=$((i + 1)) operator='<<-'; fi
+      if [[ "${command:$((i + 1)):1}" == '<' ]]; then
+        i=$((i + 1)) operator='<<<'
+      else
+        pending_heredocs[pending_count]="$token_count"
+        pending_count=$((pending_count + 1))
+      fi
+    fi
+    words[token_count]="$operator"
     literals[token_count]=1 operators[token_count]=1
     token_count=$((token_count + 1))
+    if [[ "$ch" == $'\n' && "$pending_count" -gt 0 ]]; then
+      for ((h = 0; h < pending_count; h++)); do
+        op="${pending_heredocs[h]}"
+        [[ "$((op + 1))" -lt "$token_count" && "${operators[op + 1]}" -eq 0 ]] || continue
+        if ! read_document "${words[op + 1]}" "${words[op]#<<}" "$((i + 1))"; then
+          i="$code_length"
+          break
+        fi
+        heredoc_bodies[op]="$document"
+        i=$((document_end - 1))
+      done
+      pending_count=0
+    fi
   elif [[ "$ch" == '#' && "$active" -eq 0 ]]; then
     while [[ "$i" -lt "$code_length" ]]; do
       [[ "$i" -lt "$scan_end" ]] || refresh_scan
@@ -174,16 +212,84 @@ while [[ "$i" -lt "$code_length" ]]; do
 done
 push_word
 
+# Validate the already-tokenized arguments of one commit. Redirection operands
+# and words belonging to a later command cannot supply its flags or message.
+check_commit() {
+  local index="$1" repo_dir="$2" unresolved_dir="$3" arg file="" count=0
+  local stdin_document="" has_document=0 parse_options=1 reuse=0 message="" part
+  for ((index++; index < token_count; index++)); do
+    arg="${words[index]}"
+    if [[ "${operators[index]}" -eq 1 ]]; then
+      case "$arg" in
+        '<<'|'<<-')
+          if [[ -n "${heredoc_bodies[index]+set}" ]]; then
+            stdin_document="${heredoc_bodies[index]}" has_document=1
+          fi
+          index=$((index + 1)); continue ;;
+        '<'|'>'|'>>'|'<<<') index=$((index + 1)); continue ;;
+        *) break ;;
+      esac
+    fi
+    [[ "$parse_options" -eq 1 ]] || continue
+    case "$arg" in
+      --) parse_options=0; continue ;;
+      --no-edit|--reuse-message|--reuse-message=*|--reedit-message|--reedit-message=*|--fixup|--fixup=*|--squash|--squash=*|-c|-C)
+        reuse=1; continue ;;
+      -F|--file)
+        index=$((index + 1))
+        [[ "$index" -lt "$token_count" && "${operators[index]}" -eq 0 ]] || break
+        file="${words[index]}" ;;
+      -F?*) file="${arg#-F}" ;;
+      --file=*) file="${arg#--file=}" ;;
+      *)
+        if [[ "$arg" == --message=* ]]; then
+          part="${arg#--message=}"
+        elif [[ "$arg" == --message || "$arg" =~ ^-[a-zA-Z]*m ]]; then
+          # Git consumes everything after the first message option in a cluster.
+          part="${arg#*m}"
+          if [[ "$arg" == --message || -z "$part" ]]; then
+            index=$((index + 1))
+            [[ "$index" -lt "$token_count" && "${operators[index]}" -eq 0 ]] || break
+            part="${words[index]}"
+          fi
+        else
+          continue
+        fi
+        if [[ "$count" -gt 0 ]]; then message+=$'\n\n'; fi
+        message+="$part" count=$((count + 1))
+        continue ;;
+    esac
+    [[ "${literals[index]}" -eq 1 ]] || block "cannot resolve commit message file before the command runs. Use a literal path, -m, or a heredoc."
+  done
+
+  [[ "$reuse" -eq 0 || "$count" -gt 0 || -n "$file" ]] || return 0
+  [[ "$unresolved_dir" -eq 0 ]] || block "cannot resolve git -C directory before the command runs. Use a literal directory so the repository commit policy can be checked."
+  if [[ "$count" -gt 0 ]]; then
+    printf '%s\n' "$message" > "$tmp"
+  elif [[ "$file" == '-' && "$has_document" -eq 1 ]]; then
+    printf '%s' "$stdin_document" > "$tmp"
+  elif [[ -n "$file" && "$file" != '-' ]]; then
+    [[ "$file" == /* ]] || file="$repo_dir/$file"
+    [[ -f "$file" ]] || block "commit message file is not readable before the command runs: $file. Pass the message with -m or a heredoc."
+    cp "$file" "$tmp"
+  else
+    block "could not find the commit message in the command. Pass it with -m, -F, or a heredoc so it can be validated against agents/rules/git.md."
+  fi
+  if ! LC_ALL="$message_locale" DOTAGENTS_REPO_DIR="$repo_dir" "$here/check.sh" "$tmp" 2> "$tmp.err"; then
+    block "$(cat "$tmp.err")"
+  fi
+}
+
 # Only global -C options change Git's working directory. Once we reach commit,
 # -C is a different option (reuse-message) and must not change the target.
-commit_index="" repo_dir="${cwd:-$PWD}" unresolved_dir=0
+tmp=""
 command_position=1 prefix="" redirect_operand=0
 for ((i = 0; i < token_count; i++)); do
   arg="${words[i]}"
   if [[ "${operators[i]}" -eq 1 ]]; then
     case "$arg" in
       ';'|'&'|'|'|'('|$'\n') command_position=1 prefix="" redirect_operand=0 ;;
-      '<'|'>') redirect_operand=1 ;;
+      '<'|'>'|'>>'|'<<'|'<<-'|'<<<') redirect_operand=1 ;;
       ')') command_position=0 ;;
     esac
     continue
@@ -212,7 +318,11 @@ for ((i = 0; i < token_count; i++)); do
     arg="${words[j]}"
     case "$arg" in
       commit)
-        commit_index="$j" repo_dir="$candidate_dir" unresolved_dir="$candidate_unresolved"
+        if [[ -z "$tmp" ]]; then
+          tmp="$(mktemp "${TMPDIR:-/tmp}/dotagents-commit.XXXXXX")"
+          trap 'rm -f "$tmp" "$tmp.err"' EXIT
+        fi
+        check_commit "$j" "$candidate_dir" "$candidate_unresolved"
         break ;;
       -C)
         j=$((j + 1))
@@ -233,94 +343,5 @@ for ((i = 0; i < token_count; i++)); do
     fi
     j=$((j + 1))
   done
-  [[ -z "$commit_index" ]] || break
 done
-[[ -n "$commit_index" ]] || exit 0
-
-# Everything after commit, so earlier commands and global options cannot supply
-# its message. The heredoc blanks have the same offsets as the original text.
-segment="${command:${ends[commit_index]}}"
-commit_line="$(printf '%s\n' "${code_only:${ends[commit_index]}}" | awk '!done { if (sub(/\\$/, "")) { printf "%s ", $0 } else { print; done = 1 } }')"
-commit_args="$(printf '%s' "$commit_line" | sed -E -e 's/"([^"\\]|\\.)*"//g' -e "s/'[^']*'//g")"
-commit_args="${commit_args%%[;&|]*}"
-if printf '%s' "$commit_args" | grep -Eq -- '(^|[[:space:]])(--no-edit|--reuse-message|--reedit-message|--fixup|--squash|-[cC])([[:space:]=]|$)'; then
-  exit 0
-fi
-[[ "$unresolved_dir" -eq 0 ]] || block "cannot resolve git -C directory before the command runs. Use a literal directory so the repository commit policy can be checked."
-
-tmp="$(mktemp "${TMPDIR:-/tmp}/dotagents-commit.XXXXXX")"
-trap 'rm -f "$tmp" "$tmp.err"' EXIT
-
-read_heredoc_body() {
-  local text="$1" marker
-  [[ "$text" =~ \<\<-?[\'\"]?([A-Za-z_][A-Za-z0-9_]*)[\'\"]? ]] || return 1
-  marker="${BASH_REMATCH[1]}"
-  printf '%s\n' "$text" | awk -v m="$marker" '
-    body && $0 ~ "^[[:space:]]*" m "[[:space:]]*$" { exit }
-    body { print }
-    !body && index($0, "<<") { body = 1 }
-  ' > "$tmp"
-}
-
-message_source=""
-if [[ "$segment" =~ (^|[[:space:]])(-[a-zA-Z]*m([[:space:]]|=|[\'\"])|--message([[:space:]]|=)) ]]; then
-  rest="$segment"
-  count=0
-  literal=1
-  m_re="(^|[[:space:]])(-[a-zA-Z]*m|--message)[[:space:]]*=?[[:space:]]*(\"(([^\"\\\\]|\\\\.)*)\"|'([^']*)'|([^[:space:]\"']+))"
-  while [[ "$rest" =~ $m_re ]]; do
-    part="${BASH_REMATCH[4]:-${BASH_REMATCH[6]:-${BASH_REMATCH[7]}}}"
-    # A substitution such as -m "$(cat <<'EOF' ... EOF)" carries the message in
-    # its heredoc, not in the flag argument.
-    if [[ "$part" == *'<<'* ]]; then
-      literal=0
-      break
-    fi
-    [[ $count -gt 0 ]] && printf '\n' >> "$tmp"
-    printf '%s\n' "$part" >> "$tmp"
-    count=$((count + 1))
-    rest="${rest#*"${BASH_REMATCH[0]}"}"
-  done
-  if [[ "$literal" -eq 1 && $count -gt 0 ]]; then
-    message_source="flag"
-  else
-    : > "$tmp"
-  fi
-fi
-
-if [[ -z "$message_source" ]]; then
-  for ((i = commit_index + 1; i < token_count; i++)); do
-    [[ "${operators[i]}" -eq 0 ]] || break
-    case "${words[i]}" in
-      -F|--file)
-        i=$((i + 1))
-        [[ "$i" -lt "$token_count" ]] || break
-        file="${words[i]}" ;;
-      -F?*) file="${words[i]#-F}" ;;
-      --file=*) file="${words[i]#--file=}" ;;
-      --) break ;;
-      *) continue ;;
-    esac
-    [[ "${literals[i]}" -eq 1 ]] || block "cannot resolve commit message file before the command runs. Use a literal path, -m, or a heredoc."
-    if [[ "$file" == "-" ]]; then
-      read_heredoc_body "$segment" && message_source="heredoc"
-    else
-      [[ "$file" == /* ]] || file="$repo_dir/$file"
-      [[ -f "$file" ]] || block "commit message file is not readable before the command runs: $file. Pass the message with -m or a heredoc."
-      cp "$file" "$tmp"
-      message_source="file"
-    fi
-    break
-  done
-fi
-
-if [[ -z "$message_source" ]] && read_heredoc_body "$segment"; then
-  message_source="heredoc"
-fi
-
-[[ -n "$message_source" ]] || block "could not find the commit message in the command. Pass it with -m \"...\" or -m \"\$(cat <<'EOF' ... EOF)\" so it can be validated against agents/rules/git.md."
-
-if ! LC_ALL="$message_locale" DOTAGENTS_REPO_DIR="$repo_dir" "$here/check.sh" "$tmp" 2> "$tmp.err"; then
-  block "$(cat "$tmp.err")"
-fi
 exit 0

@@ -82,6 +82,18 @@ grep -q 'added after installation' "$home_dir/.agents/skills/added-by-tool/SKILL
 doctor || fail 'leftover user-owned directories imply an installation'
 grep -q '^skip: host entry points' "$TEST_ROOT/output" || fail 'doctor inferred ownership from a shared directory'
 
+echo 'scenario: a hook registration must belong to one valid JSON document'
+use_home invalid-settings
+install_managed
+config="$home_dir/.codex/hooks.json"
+cp "$config" "$TEST_ROOT/good-seed"
+{ printf '{}\n'; cat "$TEST_ROOT/good-seed"; } > "$config"
+! doctor || fail 'two JSON documents passed registration checks'
+jq '.hooks.PreToolUse |= {"0": .[0]}' "$TEST_ROOT/good-seed" > "$config"
+! doctor || fail 'non-array PreToolUse passed registration checks'
+cp "$TEST_ROOT/good-seed" "$config"
+doctor || fail 'valid single settings document rejected'
+
 echo 'scenario: added and retired skills manage only their individual shared and Claude links'
 use_home dynamic
 mkdir -p "$source_repo/agents/skills/owned/fixture-managed" "$home_dir/.agents/skills/fixture-managed" "$home_dir/.claude/skills"

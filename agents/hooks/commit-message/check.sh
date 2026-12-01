@@ -35,11 +35,13 @@ if [[ -d "$repo_dir" ]]; then
     exit 0
   fi
   top="$(git -C "$repo_dir" rev-parse --show-toplevel 2>/dev/null || echo "$repo_dir")"
-  for marker in commitlint.config.js commitlint.config.cjs commitlint.config.mjs commitlint.config.ts \
-                .commitlintrc .commitlintrc.json .commitlintrc.yml .commitlintrc.yaml .commitlintrc.js \
-                .gitlint; do
+  for marker in commitlint.config.{js,cjs,mjs,ts,cts,mts} \
+                .commitlintrc .commitlintrc.{json,yml,yaml,js,cjs,mjs,ts,cts,mts} .gitlint; do
     [[ -f "$top/$marker" ]] && exit 0
   done
+  if [[ -f "$top/package.json" ]] && jq -e '.commitlint | type == "object"' "$top/package.json" >/dev/null 2>&1; then
+    exit 0
+  fi
   # Run from the worktree root so relative core.hooksPath values resolve as
   # they do for Git. The default hook can live in a linked worktree's common dir.
   hook="$(git -C "$top" rev-parse --git-path hooks/commit-msg 2>/dev/null || echo .git/hooks/commit-msg)"
