@@ -14,7 +14,7 @@
 
 - Server/Client Component 경계 규칙: `[이 프로젝트가 정한 규칙, 예: 데이터 접근 위치, 클라이언트 컴포넌트 허용 범위]`
 - 비즈니스 로직 위치: `[디렉터리]`
-- FSD를 실제 채택한 경우에만 `fsd-optional.md`를 프로젝트 규칙으로 조정해 사용한다.
+- FSD를 채택했다면 실제 레이어, 허용한 의존 방향과 슬라이스 공개 API를 이 절에 기록한다. 예시는 dotagents 원본 저장소의 `agents/templates/nextjs/fsd-optional.md`에 있다.
 
 ## Verification
 
