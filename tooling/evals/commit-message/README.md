@@ -15,7 +15,7 @@
 
 ## 채점
 
-사례마다 여섯 가지를 봅니다. `checker`는 실제 커밋 훅과 같은 `check.sh` 판정, `type`은 기대한 type, `breaking`은 `!`와 `BREAKING CHANGE:` 푸터, `revert`는 `revert: <원래 header>`와 `This reverts commit <SHA>.`, `no_trailer`는 도구가 붙이는 서명이 없는지입니다. `language`는 사례의 `expect.language`와 메시지 설명의 언어가 일치하는지 검사합니다. 여섯 항목이 모두 참일 때만 `pass`입니다.
+사례마다 여섯 가지를 봅니다. `checker`는 실제 커밋 훅과 같은 `check.sh` 판정, `type`은 기대한 type, `breaking`은 `!`와 `BREAKING CHANGE:` 푸터, `revert`는 사례에 지정된 원래 헤더·SHA를 사용한 `revert: <원래 header>`, `This reverts commit <SHA>.`와 본문의 되돌림 사유, `no_trailer`는 도구가 붙이는 서명이 없는지입니다. `language`는 사례의 `expect.language`와 메시지 설명의 언어가 일치하는지 검사합니다. 여섯 항목이 모두 참일 때만 `pass`입니다.
 
 언어 검사는 요약과 본문·푸터의 각 문단에 적용합니다. 한국어 사례는 각 문단과 요약에 한글이 있어야 하므로 영문 식별자를 함께 쓸 수 있습니다. 영어 사례는 영문자가 있고 한글이 없어야 합니다. type과 scope, `BREAKING CHANGE:` 표지, `This reverts commit <SHA>.` 고정 문구는 판정에서 제외합니다. 이 기준은 한국어와 영어의 혼동을 찾기 위한 것으로, 다른 라틴 문자 언어까지 구별하지는 않습니다.
 

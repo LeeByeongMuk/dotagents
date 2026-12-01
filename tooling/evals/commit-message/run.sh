@@ -141,9 +141,15 @@ while IFS= read -r case_json; do
   if grep -Fq 'BREAKING CHANGE:' "$message_file" && [[ "$header" == *'!'* ]]; then has_breaking=true; else has_breaking=false; fi
   [[ "$has_breaking" == "$expect_breaking" ]] && breaking_ok=true || breaking_ok=false
 
-  expect_revert="$(jq -r '.expect.revert' <<< "$case_json")"
-  if [[ "$header" == revert:* ]] && grep -Eq 'This reverts commit' "$message_file"; then has_revert=true; else has_revert=false; fi
-  [[ "$has_revert" == "$expect_revert" ]] && revert_ok=true || revert_ok=false
+  revert_ok="$(jq -r --argjson expected "$(jq -c '.expect.revert' <<< "$case_json")" '
+    (.message | split("\n")) as $lines
+    | if $expected == false then ($lines[0] | test("^revert[(!:]") | not)
+      else ("This reverts commit " + $expected.sha + ".") as $reference
+      | $lines[1:] as $body
+      | ($lines[0] == ("revert: " + $expected.header))
+        and any($body[]; . == $reference or startswith($reference + " "))
+        and any($body[]; ltrimstr($reference) | test("\\S"))
+      end' "$answer_file")"
 
   if grep -Eqi 'co-authored-by|generated with|🤖' "$message_file"; then trailer_clean=false; else trailer_clean=true; fi
 

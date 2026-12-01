@@ -32,7 +32,10 @@
       "type": "revert",
       "language": "en",
       "breaking": false,
-      "revert": true
+      "revert": {
+        "header": "perf(render): memoize layout measurements",
+        "sha": "9f2c1ab"
+      }
     }
   },
   {
