@@ -14,13 +14,17 @@ import re
 import sys
 from urllib.parse import unquote, urlparse
 
-COMMENT = re.compile(r"<!--.*?-->", re.S)
 ATTRIBUTE = re.compile(r"""([^\s=/>]+)(?:(\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+))?""")
 SRCSET_URL = re.compile(r"[^, \t\n\f\r][^ \t\n\f\r]*")
 SRCSET_DESCRIPTORS = re.compile(r"(?:[^,(]|\([^)]*(?:\)|$))*")
-STYLE_BLOCK = re.compile(r"(<style\b[^>]*>)(.*?)(</style>)", re.I | re.S)
-STYLE_ATTR = re.compile(r"(\bstyle=)([\"'])(.*?)\2", re.I | re.S)
-CSS_URL = re.compile(r"url\(\s*((?:[\"']|&quot;|&#39;)?)([^)\"']+?)\1\s*\)")
+# Tokenize strings and comments too, so literal examples inside CSS stay untouched.
+CSS_STRING = r"""(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
+CSS_URL = rf"""url\(\s*(?:{CSS_STRING}|(?:\\.|[^\s()'"\\])*)\s*\)"""
+CSS_TOKEN = re.compile(
+    rf"/\*.*?(?:\*/|$)|(?P<import>@import)(?:\s|/\*.*?\*/)*(?P<sheet>{CSS_STRING}|{CSS_URL})"
+    rf"|(?<![\w-])(?P<asset>{CSS_URL})|{CSS_STRING}", re.I | re.S,
+)
+CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?|((?:\r\n)|.))", re.S)
 HEAD = re.compile(r"<head\b[^>]*>", re.I)
 FONT_FORMATS = {".ttf": "truetype", ".otf": "opentype", ".woff2": "woff2", ".woff": "woff"}
 
@@ -57,22 +61,49 @@ def main() -> int:
     html = source.read_text(encoding="utf-8")
     missing: list[str] = []
 
-    def inline_url(ref: str, asset_base: pathlib.Path) -> str:
+    def inline_url(ref: str, asset_base: pathlib.Path, *, stylesheet=False, imports=()) -> str:
         if not ref or not is_local(ref):
             return ref
         path = resolve(ref, asset_base)
         if not path.is_file():
             missing.append(str(path))
             return ref
-        return data_uri(path)
+        if stylesheet:
+            # Keep @import media/layer/supports qualifiers. Imported bytes must
+            # already contain their own resources before becoming a data URL.
+            css = "" if path in imports else inline_css_urls(
+                path.read_text(encoding="utf-8"), path.parent, (*imports, path)
+            )
+            uri = "data:text/css;charset=utf-8;base64," + base64.b64encode(css.encode()).decode("ascii")
+        else:
+            uri = data_uri(path)
+        fragment = urlparse(ref).fragment
+        return f"{uri}#{fragment}" if fragment else uri
 
-    def inline_css_urls(css: str, css_base: pathlib.Path) -> str:
+    def inline_css_urls(css: str, css_base: pathlib.Path, imports=()) -> str:
+        def unescape_css(match: re.Match) -> str:
+            if match[1]:
+                code = int(match[1], 16)
+                return chr(code) if 0 < code <= 0x10ffff and not 0xd800 <= code <= 0xdfff else "\ufffd"
+            return "" if match[2] in ("\n", "\r", "\r\n", "\f") else match[2]
+
         def replace(match: re.Match) -> str:
-            ref = match.group(2)
-            inlined = inline_url(ref, css_base)
-            return f"url({inlined})" if inlined != ref else match.group(0)
+            token = match["sheet"] or match["asset"]
+            if token is None:
+                return match[0]
+            value = token[4:-1].strip() if token.lower().startswith("url(") else token
+            if value.startswith(('"', "'")):
+                value = value[1:-1]
+            ref = CSS_ESCAPE.sub(unescape_css, value)
+            inlined = inline_url(ref, css_base, stylesheet=bool(match["import"]), imports=imports)
+            if inlined == ref:
+                return match[0]
+            # An SVG view fragment may itself contain parentheses or spaces.
+            if re.search(r"""[\s()'"\\]""", inlined):
+                inlined = '"' + inlined.replace('\\', '\\\\').replace('"', '\\"') + '"'
+            return ("@import " if match["import"] else "") + f"url({inlined})"
 
-        return CSS_URL.sub(replace, css)
+        return CSS_TOKEN.sub(replace, css)
 
     def inline_srcset(value: str) -> str:
         # URL tokens may contain commas (especially data URLs). A trailing
@@ -100,7 +131,7 @@ def main() -> int:
             if not path.is_file():
                 missing.append(str(path))
                 return original
-            css = inline_css_urls(path.read_text(encoding="utf-8"), path.parent)
+            css = inline_css_urls(path.read_text(encoding="utf-8"), path.parent, (path,))
             media = attributes.get("media")
             media_attr = f' media="{escape(media)}"' if media is not None else ""
             return f"<style{media_attr}>\n{css}\n</style>"
@@ -108,11 +139,18 @@ def main() -> int:
         def replace_attribute(match: re.Match) -> str:
             name, equals, raw_value = match.groups()
             key = name.lower()
-            if raw_value is None or not (key == "srcset" or tag == "img" and key == "src"):
+            if raw_value is None or key not in ("style", "srcset", "src"):
                 return match.group()
             quote = raw_value[0] if raw_value[0] in "\"'" else ""
             value = unescape(raw_value[1:-1] if quote else raw_value)
-            inlined = inline_srcset(value) if key == "srcset" else inline_url(value, base)
+            if key == "style":
+                inlined = inline_css_urls(value, base)
+            elif key == "srcset" and tag in ("img", "source"):
+                inlined = inline_srcset(value)
+            elif key == "src" and tag == "img":
+                inlined = inline_url(value, base)
+            else:
+                return match.group()
             if inlined == value:
                 return match.group()
             quote = quote or '"'
@@ -126,10 +164,17 @@ def main() -> int:
 
     class AssetTags(HTMLParser):
         def handle_starttag(self, tag, attributes):
-            if tag not in ("img", "source", "link"):
+            if tag not in ("img", "source", "link") and not any(name == "style" for name, _ in attributes):
                 return
             original = self.get_starttag_text()
             rewritten = inline_tag(tag, original, dict(reversed(attributes)))
+            self.replace(original, rewritten)
+
+        def handle_data(self, data):
+            if self.cdata_elem == "style":
+                self.replace(data, inline_css_urls(data, base))
+
+        def replace(self, original, rewritten):
             if rewritten != original:
                 line, column = self.getpos()
                 start = line_starts[line - 1] + column
@@ -143,20 +188,7 @@ def main() -> int:
     for start, end, replacement in replacements:
         parts.extend((html[cursor:start], replacement))
         cursor = end
-    html = "".join([*parts, html[cursor:]])
-
-    def inline_segment(segment: str) -> str:
-        segment = STYLE_BLOCK.sub(lambda m: m.group(1) + inline_css_urls(m.group(2), base) + m.group(3), segment)
-        return STYLE_ATTR.sub(lambda m: m.group(1) + m.group(2) + inline_css_urls(m.group(3), base) + m.group(2), segment)
-
-    parts: list[str] = []
-    cursor = 0
-    for comment in COMMENT.finditer(html):
-        parts.append(inline_segment(html[cursor : comment.start()]))
-        parts.append(comment.group(0))
-        cursor = comment.end()
-    parts.append(inline_segment(html[cursor:]))
-    result = "".join(parts)
+    result = "".join([*parts, html[cursor:]])
 
     if missing:
         print("missing files:\n  " + "\n  ".join(sorted(set(missing))), file=sys.stderr)

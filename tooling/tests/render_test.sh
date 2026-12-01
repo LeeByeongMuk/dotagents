@@ -156,19 +156,27 @@ done
 echo "scenario: responsive assets and stylesheet media survive in both HTML files"
 asset_dir="$TEST_ROOT/guide assets"
 mkdir -p "$asset_dir/images" "$asset_dir/styles"
-for image in default retina 'print,wide' background; do
+for image in default retina 'print,wide' background 'capture (1)'; do
   printf '<svg xmlns="http://www.w3.org/2000/svg"><title>%s</title></svg>\n' "$image" \
     > "$asset_dir/images/$image.svg"
 done
 printf 'body { background-image: url(../images/background.svg); }\n' > "$asset_dir/styles/print.css"
 printf 'body { color: blue; }\n' > "$asset_dir/styles/screen.css"
+mkdir "$asset_dir/styles/nested"
+printf '%s\n' '@import "nested/colors.css" screen;' >> "$asset_dir/styles/print.css"
+printf '%s\n' '@import /* theme */ url("theme.css");' > "$asset_dir/styles/nested/colors.css"
+printf '%s\n' '.capture {background:url("../../images/capture (1).svg#selected")}' > "$asset_dir/styles/nested/theme.css"
 source_html="$asset_dir/guide.html"
 cat > "$source_html" <<'EOF'
 <!doctype html>
 <html><head>
   <link rel=stylesheet href="styles/print.css" media="print">
   <link media='screen and (min-width: 1px)' href='styles/screen.css' rel='stylesheet'>
+  <style>.icon { background: url("images/capture (1).svg#view"); } .crop { mask: url("images/retina.svg#svgView(viewBox(0,0,1,1))") }</style>
 </head><body>
+<div style = "background:url(&quot;images/capture (1).svg#alt&quot;)"></div>
+<div data-style="background:url(missing-data-style.svg)"></div>
+<img src="images/retina.svg#view">
 <!-- <source srcset="missing-comment.svg"> -->
 <script>const lazy = '<source srcset="missing-script.svg">';</script>
 <picture>
@@ -183,6 +191,7 @@ EOF
 run_render embedded_assets success
 python3 -I - "$asset_dir" "$out_dir/guide name.html" "$TEST_ROOT/print.html" <<'PY'
 import base64
+import re
 from pathlib import Path
 import sys
 
@@ -195,6 +204,16 @@ def data_uri(name):
 for output in sys.argv[2:]:
     html = Path(output).read_text()
     assert '<style media="print">\nbody { background-image: url(' + data_uri('background') + '); }' in html, output
+    imported = re.search(r'@import url\(data:text/css;charset=utf-8;base64,([^)]+)\) screen;', html)
+    assert imported, output
+    nested = base64.b64decode(imported[1]).decode()
+    theme = re.search(r'@import url\(data:text/css;charset=utf-8;base64,([^)]+)\)', nested)
+    assert theme and data_uri('capture (1)') + '#selected' in base64.b64decode(theme[1]).decode(), output
+    assert f'.icon {{ background: url({data_uri("capture (1)")}#view); }}' in html, output
+    assert f'url("{data_uri("retina")}#svgView(viewBox(0,0,1,1))")' in html, output
+    assert f'style = "background:url({data_uri("capture (1)")}#alt)"' in html, output
+    assert 'data-style="background:url(missing-data-style.svg)"' in html, output
+    assert f'<img src="{data_uri("retina")}#view">' in html, output
     assert '<style media="screen and (min-width: 1px)">\nbody { color: blue; }' in html, output
     assert f"""<source media="print" srcset='{data_uri('print,wide')} 1280w, {data_uri('retina')} 2560w'>""" in html, output
     assert f"""<source media="(min-width: 1px)" srcset="{data_uri('retina')}">""" in html, output

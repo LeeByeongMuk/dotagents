@@ -57,7 +57,7 @@ The skeleton script adds footers and page numbers to light pages.
 
 ## Render and verify
 
-Run `scripts/render.sh <working-dir>/guide.html <output-dir> <file-name>`. It inlines CSS and images into `<file-name>.html`, prints `<file-name>.pdf` with headless Chrome, and writes review PNGs to a new temporary directory each successful run. It stages the outputs and checks Chrome, PDF metadata, fonts, and review rendering before replacing earlier files. It embeds the first Pretendard variable font it finds; set `GUIDE_FONT` to another variable font file when that does not fit the language.
+Run `scripts/render.sh <working-dir>/guide.html <output-dir> <file-name>`. It embeds local stylesheets, their imports, and images (including SVG fragment references) into `<file-name>.html`, prints `<file-name>.pdf` with headless Chrome, and writes review PNGs to a new temporary directory each successful run. It stages the outputs and checks Chrome, PDF metadata, fonts, and review rendering before replacing earlier files. It embeds the first Pretendard variable font it finds; set `GUIDE_FONT` to another variable font file when that does not fit the language.
 
 Check every point before delivering:
 
