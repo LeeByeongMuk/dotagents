@@ -5,6 +5,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/dotagents-doctor-test.XXXXXX")"
 trap 'rm -r "$TEST_ROOT"' EXIT
+# The global MCP check follows CLAUDE_CONFIG_DIR; keep the fixture home in charge.
+unset CLAUDE_CONFIG_DIR
 
 fail() { echo "test failed: $*" >&2; exit 1; }
 
@@ -180,6 +182,45 @@ mv "$test_home/.agents" "$TEST_ROOT/user-agents"
 ln -s "$source_repo/agents" "$test_home/.agents"
 run_doctor 0
 cmp -s "$manifest" "$TEST_ROOT/manifest-before" || fail "doctor changed the install manifest"
+
+echo "scenario: global MCP servers are diagnosed only after they were applied"
+grep -q '^skip: global MCP servers (claude) are not applied' "$TEST_ROOT/output" || fail "unapplied global MCP servers were not skipped"
+mcp_registry="$source_repo/agents/registry/mcp.toml"
+mcp_record="$TEST_ROOT/state/dotagents/mcp-servers.json"
+host_config="$test_home/.claude.json"
+cp "$mcp_registry" "$TEST_ROOT/mcp-registry"
+cat > "$mcp_registry" <<'EOF'
+schema_version = 1
+
+[[servers]]
+id = "fixture"
+hosts = ["claude"]
+source = "https://example.test/fixture"
+license = "MIT"
+command = "fixture-server"
+EOF
+personal='"personal":{"command":"mine","env":{"TOKEN":"do-not-print"}}'
+printf '{"mcpServers":{"fixture":{"type":"stdio","command":"fixture-server","args":[],"env":{}},%s}}\n' "$personal" > "$host_config"
+# The host already holds the declared server, so applying only writes the
+# record and needs no host CLI.
+DOTAGENTS_HOME="$test_home" XDG_STATE_HOME="$TEST_ROOT/state" DOTAGENTS_MCP_FILE="$mcp_registry" \
+  "$REPO_ROOT/tooling/scripts/mcp-servers.sh" sync --host claude --apply > /dev/null
+cp "$mcp_record" "$TEST_ROOT/mcp-record-before"
+run_doctor 0
+grep -q '^ok: global MCP server (fixture)' "$TEST_ROOT/output" || fail "applied global MCP server was not checked"
+grep -q '^note: unmanaged user-scope MCP servers are left untouched: personal$' "$TEST_ROOT/output" || fail "unmanaged MCP server was not reported by name"
+printf '{"mcpServers":{%s}}\n' "$personal" > "$host_config"
+run_doctor 1
+grep -q '^pending: global MCP server (fixture)' "$TEST_ROOT/output" || fail "missing applied MCP server was not diagnosed"
+[[ "$(cat "$host_config")" == "{\"mcpServers\":{$personal}}" ]] || fail "doctor changed the host config"
+printf '{"mcpServers":{"fixture":{"command":"fixture-server","env":{"TOKEN":"do-not-print"}},%s}}\n' "$personal" > "$host_config"
+run_doctor 1
+grep -q '^conflict: global MCP server (fixture)' "$TEST_ROOT/output" || fail "changed applied MCP server was not diagnosed"
+! grep -Fq 'do-not-print' "$TEST_ROOT/output" || fail "doctor printed a host config value"
+cmp -s "$mcp_record" "$TEST_ROOT/mcp-record-before" || fail "doctor changed the MCP apply record"
+rm "$host_config" "$mcp_record"
+cp "$TEST_ROOT/mcp-registry" "$mcp_registry"
+run_doctor 0
 
 echo "scenario: recorded source damage is an error"
 mv "$source_repo/agents/rules/git.md" "$TEST_ROOT/git-rule.md"

@@ -13,6 +13,7 @@
 | 기본 설치·진단·커밋 훅 | Git, Bash, make, jq, ripgrep(`rg`) |
 | 전체 검사(`make check`·`make test`), 외부 스킬 명령 | 위 도구와 Python 3.11 이상 |
 | 외부 소스의 GitHub 경로 검증 (`check-sources.sh`) | Python 3.11 이상, 인증된 GitHub CLI(`gh`) |
+| 전역 MCP 서버 적용 (`mcp-servers.sh`) | Python 3.11 이상, Claude Code CLI(`claude`) |
 | PR 작업 | 인증된 GitHub CLI(`gh`) |
 | 선택 개발 환경 프로필 | 별도 chezmoi. [준비 방법](../environment/README.md) |
 
@@ -59,7 +60,7 @@ make doctor
 
 ### 설치 후 확인
 
-`make doctor`는 실제 설치 원본을 기준으로 지침·설정·스킬·훅의 연결 상태를 검사합니다. 호스트가 실제로 읽고 실행했는지까지 검사하지는 않습니다. Codex에서는 `/hooks`로 커밋 훅을 검토하고 신뢰해야 실행됩니다. [훅 동작과 예외](../agents/hooks/README.md)
+`make doctor`는 실제 설치 원본을 기준으로 지침·설정·스킬·훅의 연결 상태를 검사합니다. [전역 MCP 서버](mcp-servers.md)를 적용한 기기에서는 선언과 실제 서버의 차이도 실패로 보고하며, Python이 3.11보다 낮으면 이 점검만 건너뜁니다. 호스트가 실제로 읽고 실행했는지까지 검사하지는 않습니다. Codex에서는 `/hooks`로 커밋 훅을 검토하고 신뢰해야 실행됩니다. [훅 동작과 예외](../agents/hooks/README.md)
 
 전역 설치 후에는 대상 프로젝트에서 에이전트를 실행합니다. 프로젝트마다 다시 링크를 설치할 필요는 없습니다. 로컬 지침이 필요하면 [프로젝트 준비 안내](project-readiness.md)를 사용합니다.
 
@@ -72,6 +73,7 @@ make doctor
 | 스킬 추가·제거, 설치 경로 변경 | 사용하는 방식으로 dry-run 후 재설치 |
 | 저장소 위치 이동 | 새 위치의 주 체크아웃에서 같은 방식으로 재설치 |
 | managed 설정 예제 변경 | 사용자 설정에 필요한 항목만 수동 반영 |
+| 전역 MCP 서버 선언 수정 | 재설치와 무관. [미리보기 후 적용](mcp-servers.md#미리보기와-적용) |
 
 managed 설치의 재설치에도 `--layout managed`를 명시합니다. `make install`은 legacy용이므로 기존 managed 설치 갱신에 사용하지 않습니다. 실제 홈에서 linked worktree나 다른 브랜치를 설치하려 하면 중단하고, dry-run에서는 경고만 표시합니다.
 
@@ -95,10 +97,13 @@ managed 설치의 재설치에도 `--layout managed`를 명시합니다. `make i
 
 managed 제거는 공유 디렉터리·외부 스킬·사용자 설정을 남깁니다. 생성해 둔 최소 훅 설정도 남으므로 dotagents 훅을 더 이상 쓰지 않으면 해당 등록만 직접 제거합니다. [제거 후 남는 항목](designs/install-layouts.md#이행과-제거)
 
+두 방식 모두 적용해 둔 전역 MCP 서버는 제거하지 않습니다. 함께 지우려면 체크아웃을 지우기 전에 [MCP 서버 제거](mcp-servers.md#제거)를 실행합니다.
+
 ## 기록과 문제 확인
 
 - 전역 설치 기록: `${XDG_STATE_HOME:-$HOME/.local/state}/dotagents/install.tsv`
 - managed 추가 기록: 같은 위치의 `install.tsv.meta.tsv`
+- 전역 MCP 서버 적용 기록: 같은 위치의 `mcp-servers.json`. 설치 기록과 별개이며 [전역 MCP 서버 안내](mcp-servers.md#소유권과-충돌)가 소유합니다.
 - 프로젝트 링크 설치 기록: `<project>/.dotagents-install.tsv`. 대상과 백업을 프로젝트 상대 경로로 기록하므로 디렉터리 이동 후 새 위치에서 갱신하거나 제거할 수 있습니다. 이전 절대 경로 기록도 기존 설치 항목에서 프로젝트 루트를 식별해 현재 위치에 적용합니다.
 
 | 증상 | 확인할 내용 |
@@ -114,4 +119,4 @@ managed 제거는 공유 디렉터리·외부 스킬·사용자 설정을 남깁
 
 저장소를 사용할 위치에 clone하고 [필요한 도구](#필요한-도구)를 준비합니다. 개인 백업에서 Claude·Codex 설정을 복원할 경우 설치 전에 복원하고 [managed 설치](#managed-설치)의 미리보기, 설치, 진단 순서를 따릅니다. 이전 컴퓨터에서 저장소의 호스트 설정 전체를 사용했고 그대로 복원하려면 [legacy 설치](#legacy-설치)를 선택합니다.
 
-로그인·인증값은 새 컴퓨터에서 별도로 준비합니다. [외부 스킬](external-skills.md)과 [개발 환경 프로필](../environment/README.md)은 각각 선택해 적용합니다. 전체 검증은 [유지보수 안내](../tooling/README.md#검증)를 따릅니다.
+로그인·인증값은 새 컴퓨터에서 별도로 준비합니다. [외부 스킬](external-skills.md), [전역 MCP 서버](mcp-servers.md), [개발 환경 프로필](../environment/README.md)은 각각 선택해 적용합니다. 전체 검증은 [유지보수 안내](../tooling/README.md#검증)를 따릅니다.

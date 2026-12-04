@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""Declared global MCP servers, applied through the host CLI. Preview unless --apply."""
+import sys
+
+if sys.version_info < (3, 11):
+    sys.exit("error: mcp-servers requires Python 3.11 or newer (stdlib tomllib)")
+
+import argparse
+import contextlib
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import tomllib
+
+# The registry helpers live beside this file. Importing them must not leave
+# bytecode in a checkout that live installs link to.
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from external_skills import ID, keyed, mutation_lock, require, write_record
+
+ROOT = Path(__file__).resolve().parents[2]
+HOSTS = ("claude",)
+HOST_TIMEOUT = 120  # seconds; a host command that hangs must not hold the lock for good
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+PRINTABLE_NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}\Z")
+SERVER_FIELDS = {"id", "hosts", "source", "license", "command", "args", "env"}
+PENDING = {
+    "add": "declared but missing from the host config",
+    "update": "the applied definition differs from the declaration",
+    "record": "already matches the declaration; it becomes managed and only the apply record changes",
+    "remove": "no longer declared but still applied",
+    "forget": "no longer declared and already absent; only the apply record changes",
+    "release": "no longer declared and changed since it was applied; kept on the host and no longer managed",
+}
+REMOVAL = {
+    "remove": "recorded and unchanged since",
+    "forget": "already absent; only the apply record changes",
+    "release": "changed since it was recorded; kept on the host and no longer managed",
+}
+CONFLICT = {
+    "foreign": "a server with this name has a different definition and no apply record",
+    "modified": "it was changed after dotagents applied it",
+}
+
+
+class Terminated(BaseException):
+    """SIGTERM or SIGHUP. Not an Exception: helpers that take any OSError for a
+    missing file (os.path.exists and the like) would swallow the request."""
+
+
+class Stop:
+    """A stop request ends the run, but never in the middle of one server."""
+    deferred = False
+    requested = False
+
+
+def on_stop(*_):
+    Stop.requested = True
+    if not Stop.deferred:
+        raise Terminated("terminated")
+    # Otherwise the host command in flight is finished and recorded first.
+
+
+@contextlib.contextmanager
+def one_server():
+    if Stop.requested:
+        raise Terminated("terminated")  # the request could not interrupt the code it arrived in
+    Stop.deferred = True
+    try:
+        yield
+    finally:
+        Stop.deferred = False
+    if Stop.requested:
+        raise Terminated("terminated")
+
+
+def plain(value):
+    return not any(ord(char) < 32 or ord(char) == 127 for char in value)
+
+
+def strings(value, valid):
+    return isinstance(value, list) and all(isinstance(item, str) and valid(item) for item in value)
+
+
+def declared(path):
+    require(path.is_file() and not path.is_symlink(), "MCP registry is missing or linked: " + str(path))
+    with path.open("rb") as stream:
+        data = tomllib.load(stream)
+    require(type(data.get("schema_version")) is int and data["schema_version"] == 1
+            and set(data) <= {"schema_version", "servers"},
+            "MCP registry must use schema_version 1 and declare only servers")
+    servers = keyed(data.get("servers", []))
+    for name, entry in servers.items():
+        extra = sorted(set(entry) - SERVER_FIELDS)
+        require(not extra, f"MCP server {name} has unsupported fields: " + ", ".join(extra))
+        hosts, env = entry.get("hosts"), entry.get("env", [])
+        require(strings(hosts, HOSTS.__contains__) and hosts and len(set(hosts)) == len(hosts),
+                f"MCP server {name} must list supported hosts ({', '.join(HOSTS)})")
+        for field in ("source", "license", "command"):
+            value = entry.get(field)
+            require(isinstance(value, str) and value and value == value.strip() and plain(value),
+                    f"MCP server {name} needs a {field}")
+        require(re.fullmatch(r"https://\S+", entry["source"]), f"MCP server {name} source must be an HTTPS URL")
+        require(strings(entry.get("args", []), plain), f"MCP server {name} args must be a list of strings")
+        # Names only: a value could be a secret and has no place in the registry.
+        require(strings(env, ENV_NAME.fullmatch) and len(set(env)) == len(env),
+                f"MCP server {name} env must list unique environment variable names")
+    return servers
+
+
+def definition(entry):
+    return {"command": entry["command"], "args": list(entry.get("args", [])), "env": sorted(entry.get("env", []))}
+
+
+def is_definition(value):
+    return (isinstance(value, dict) and set(value) == {"command", "args", "env"}
+            and isinstance(value["command"], str) and strings(value["args"], plain)
+            and strings(value["env"], ENV_NAME.fullmatch))
+
+
+def host_entry(server):
+    # The host expands ${NAME} when it starts the server, so no value is stored.
+    return {"type": "stdio", "command": server["command"], "args": server["args"],
+            "env": {name: "${" + name + "}" for name in server["env"]}}
+
+
+def observed(entry):
+    """Reduce a host entry to the declared form; None when it holds anything else."""
+    if not isinstance(entry, dict) or set(entry) - {"type", "command", "args", "env"}:
+        return None
+    command, args, env = entry.get("command"), entry.get("args", []), entry.get("env", {})
+    if (entry.get("type", "stdio") != "stdio" or not isinstance(command, str) or not isinstance(env, dict)
+            or not strings(args, lambda _: True)
+            # A literal value is never a declared reference, so the entry is not ours.
+            or any(value != "${" + name + "}" for name, value in env.items())):
+        return None
+    return {"command": command, "args": args, "env": sorted(env)}
+
+
+def load_state(path):
+    if not os.path.lexists(path):
+        return {"version": 1, "hosts": {}}
+    require(path.is_file() and not path.is_symlink(), "MCP apply record must be a regular file: " + str(path))
+    try:
+        state = json.loads(path.read_bytes())
+        valid = state["version"] == 1 and set(state) == {"version", "hosts"} and all(
+            host in HOSTS and set(record) == {"config", "servers"} and isinstance(record["config"], str)
+            and record["servers"] and all(ID.fullmatch(name) and is_definition(server)
+                                          for name, server in record["servers"].items())
+            for host, record in state["hosts"].items())
+    except (ValueError, KeyError, TypeError, AttributeError):
+        valid = False
+    require(valid, "invalid MCP apply record: " + str(path))
+    return state
+
+
+def host_config(home):
+    """The file the Claude CLI keeps user-scope servers in, as observed on 2.1.336."""
+    chosen = os.environ.get("CLAUDE_CONFIG_DIR")
+    legacy = Path(chosen or home / ".claude") / ".config.json"
+    # A legacy config takes over from .claude.json as soon as it exists, even empty.
+    return Path(os.path.abspath(legacy if legacy.exists() else Path(chosen or home) / ".claude.json"))
+
+
+def host_servers(config):
+    if not os.path.lexists(config):
+        return {}
+    content = config.read_bytes()
+    if not content.strip():
+        return {}  # the host starts an empty config file from its defaults
+    try:
+        data = json.loads(content)
+    except ValueError:
+        raise ValueError("host config is not valid JSON: " + str(config)) from None
+    servers = data.get("mcpServers", {}) if isinstance(data, dict) else None
+    require(isinstance(servers, dict), "host config has no readable mcpServers object: " + str(config))
+    return servers
+
+
+def plan(desired, recorded, actual):
+    """Compare declaration, apply record and host config. Only recorded servers are ours."""
+    steps, conflicts = [], []
+    for name in sorted(set(desired) | set(recorded)):
+        want, ours, present = desired.get(name), recorded.get(name), name in actual
+        seen = observed(actual[name]) if present else None
+        if want is None:
+            # No longer declared: take back what is still ours and let go of
+            # what the user changed, so a retired server never blocks a sync.
+            steps.append(("forget" if not present else "remove" if seen == ours else "release", name))
+        elif not present:
+            steps.append(("add", name))
+        elif seen == want:
+            steps.append(("keep" if ours == want else "record", name))
+        elif ours is not None and seen == ours:
+            steps.append(("update", name))
+        else:
+            conflicts.append((name, "foreign" if ours is None else "modified"))
+    return steps, conflicts
+
+
+def blocked(conflicts):
+    return ("sync is blocked by " + ", ".join(name for name, _ in conflicts) + "; remove the server from the host "
+            "or make the declaration match it, then rerun; nothing was changed")
+
+
+def host_cli(home, verb, name, *extra):
+    command = [os.environ.get("CLAUDE_BIN") or "claude", "mcp", verb, "-s", "user", name, *extra]
+    environment = dict(os.environ)
+    if os.environ.get("DOTAGENTS_HOME"):
+        environment["HOME"] = str(home)  # keep the CLI on the home this command inspects
+    # The host's own output is discarded: its errors can quote config content.
+    # The command is printed instead so the failure can be reproduced by hand.
+    try:
+        status = subprocess.run(command, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=HOST_TIMEOUT).returncode
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"host command did not finish within {HOST_TIMEOUT} seconds: {shlex.join(command)}") from None
+    if status != 0:
+        raise RuntimeError(f"host command failed with exit status {status}; run it yourself to see why: "
+                           + shlex.join(command))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("list", "status", "sync", "remove"))
+    parser.add_argument("--host", choices=HOSTS)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--apply", action="store_true")
+    mode.add_argument("--dry-run", action="store_true")
+    args = parser.parse_args()
+    require(not args.apply or args.action in ("sync", "remove"), "--apply requires sync or remove")
+    own_registry = ROOT / "agents/registry/mcp.toml"
+    registry = Path(os.environ.get("DOTAGENTS_MCP_FILE") or own_registry)
+    if args.action == "list":
+        require(not args.host, "list does not take a host")
+        for name, entry in declared(registry).items():
+            print("\t".join((name, ",".join(entry["hosts"]), shlex.join([entry["command"], *entry.get("args", [])]),
+                             ",".join(entry.get("env", [])) or "-", entry["source"])))
+        return 0
+    require(args.host, "choose --host (" + ", ".join(HOSTS) + ")")
+    host = args.host
+    home = Path(os.environ.get("DOTAGENTS_HOME") or Path.home())
+    state_path = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "dotagents/mcp-servers.json"
+    config = host_config(home)
+    # Doctor judges the installed checkout's declaration. Name it in the hint
+    # when it is not this checkout's own, so the preview shows what was judged.
+    preview = f"./tooling/scripts/mcp-servers.sh sync --host {host}"
+    if os.path.realpath(registry) != os.path.realpath(own_registry):
+        preview = f"DOTAGENTS_MCP_FILE={shlex.quote(str(registry))} {preview}"
+
+    state = load_state(state_path)
+    if host not in state["hosts"] and args.action != "sync":
+        # Opt-in boundary: without an apply record nothing here is ours to diagnose or remove.
+        print(f"skip: global MCP servers ({host}) are not applied on this machine"
+              + ("" if args.action == "remove" else f"; preview with {preview}"))
+        return 0
+    require(not os.environ.get("CLAUDE_CODE_CUSTOM_OAUTH_URL"),
+            "CLAUDE_CODE_CUSTOM_OAUTH_URL is set; the Claude CLI may then keep its config in another file, "
+            "which this command does not follow")
+
+    def survey():
+        current = load_state(state_path)
+        record = current["hosts"].get(host, {"config": str(config), "servers": {}})
+        require(os.path.realpath(record["config"]) == os.path.realpath(config),
+                f"the apply record belongs to {record['config']}, but this environment selects {config}; "
+                "rerun with the same CLAUDE_CONFIG_DIR")
+        # Removal owns the applied state and does not need a readable declaration.
+        desired = {} if args.action == "remove" else {
+            name: definition(entry) for name, entry in declared(registry).items() if host in entry["hosts"]}
+        actual = host_servers(config)
+        return current, record["servers"], desired, actual, *plan(desired, record["servers"], actual)
+
+    state, servers, desired, actual, steps, conflicts = survey()
+    changes = [step for step in steps if step[0] != "keep"]
+
+    def notes():
+        unmanaged = sorted(set(actual) - set(desired) - set(servers))
+        if unmanaged:
+            print("note: unmanaged user-scope MCP servers are left untouched: "
+                  + ", ".join(name if PRINTABLE_NAME.fullmatch(name) else "<unprintable name>" for name in unmanaged))
+        for other in (home / ".claude.json", home / ".claude/.claude.json", home / ".claude/.config.json"):
+            if other.is_file() and not (config.exists() and other.samefile(config)):
+                print(f"note: another Claude config exists at {other}; sessions that select it read their own MCP servers")
+
+    def apply_changes():
+        nonlocal state, servers, desired, actual, steps, conflicts
+        lock = state_path.parent / ".mcp-servers.lock"
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+
+        def save():
+            if servers:
+                state["hosts"][host] = {"config": str(config), "servers": servers}
+            else:
+                state["hosts"].pop(host, None)
+            if state["hosts"]:
+                write_record(state_path, state)
+            else:
+                state_path.unlink(missing_ok=True)
+
+        def expect(step, name):
+            # The host config is not locked: a session or the user may have
+            # changed this server since the plan was made.
+            again, _ = plan({name: desired[name]} if name in desired else {},
+                            {name: servers[name]} if name in servers else {}, host_servers(config))
+            require(again == [(step, name)], f"{name} changed on the host while this run was in progress; "
+                    "it was left as it is, rerun to review it")
+
+        unseen = f"the host CLI succeeded but {config} does not show the change; check CLAUDE_CONFIG_DIR"
+        try:
+            with mutation_lock(lock):
+                # The preview ran without the lock; act only on what is true now.
+                state, servers, desired, actual, steps, conflicts = survey()
+                require(not conflicts, blocked(conflicts))
+                # Additions go first. They cannot lose anything, so a CLI that
+                # writes to another config file is caught before any removal.
+                for step, name in sorted(steps, key=lambda item: (item[0] != "add", item[1])):
+                    if step == "keep":
+                        continue
+                    with one_server():
+                        expect(step, name)
+                        # The record is saved after every server, so a failure
+                        # leaves the finished ones recorded. A replaced server
+                        # stays recorded between its two host commands: if the
+                        # second one fails, the next run reports it and adds it.
+                        if step in ("update", "remove"):
+                            host_cli(home, "remove", name)
+                            require(name not in host_servers(config), unseen)
+                        if step in ("add", "update"):
+                            host_cli(home, "add-json", name, json.dumps(host_entry(desired[name]), separators=(",", ":")))
+                            stored = host_servers(config)
+                            require(name in stored, unseen)
+                            require(observed(stored[name]) == desired[name],
+                                    f"the host stored {name} in a form this command does not recognise; "
+                                    "it was left in place and not recorded")
+                        if step in ("remove", "forget", "release"):
+                            del servers[name]
+                        else:
+                            servers[name] = desired[name]
+                        save()
+                        print(f"applied: {step} {name}")
+        except FileExistsError as error:
+            if str(error.filename) != str(lock):
+                raise
+            raise RuntimeError(f"another mcp-servers run holds {lock}; remove it only if no run is active") from None
+
+    if args.action == "status":
+        for step, name in steps:
+            if step == "keep":
+                print(f"ok: global MCP server ({name})")
+            else:
+                print(f"pending: global MCP server ({name}): {PENDING[step]}; preview with {preview}", file=sys.stderr)
+        for name, kind in conflicts:
+            print(f"conflict: global MCP server ({name}): {CONFLICT[kind]}; review it before changing it", file=sys.stderr)
+        notes()
+        return 1 if changes or conflicts else 0
+
+    print(f"config: {config}")
+    reasons = PENDING if args.action == "sync" else REMOVAL
+    for step, name in steps:
+        print(f"ok: {name} (in sync)" if step == "keep" else f"plan: {step} {name} ({reasons[step]})")
+    for name, kind in conflicts:
+        print(f"conflict: {name} ({CONFLICT[kind]}); preserved", file=sys.stderr)
+    notes()
+    # A sync applies the whole declaration or nothing. Only a declared name can
+    # conflict; a removal lets go of changed servers instead of stopping.
+    require(not conflicts, blocked(conflicts))
+    if not changes:
+        print("nothing to change")
+    elif not args.apply:
+        print("preview only: no host command or record changes; rerun with --apply")
+    else:
+        binary = os.environ.get("CLAUDE_BIN") or "claude"
+        require(all(step in ("record", "forget", "release") for step, _ in changes) or shutil.which(binary),
+                "Claude Code CLI was not found: " + binary)
+        apply_changes()
+    return 0
+
+
+if __name__ == "__main__":
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, on_stop)
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, KeyError, TypeError, RuntimeError, tomllib.TOMLDecodeError, KeyboardInterrupt, Terminated) as error:
+        sys.exit("error: " + (str(error) or "interrupted"))
