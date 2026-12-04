@@ -38,7 +38,7 @@ make doctor
 
 - [프로젝트 지침 준비](docs/project-readiness.md) — 프로젝트에서 쓰는 빌드 명령과 팀 규칙을 에이전트에게 알려줍니다.
 - [스킬과 요청 예시](agents/skills/owned/README.md) — 기본으로 설치되는 스킬이 어떤 일을 하는지 예시와 함께 살펴봅니다.
-- [외부 스킬](docs/external-skills.md)과 [셸·Git 설정 예제](environment/README.md)는 필요할 때 따로 적용할 수 있습니다.
+- [외부 스킬](docs/external-skills.md), [전역 MCP 서버](docs/mcp-servers.md), [셸·Git 설정 예제](environment/README.md)는 필요할 때 따로 적용할 수 있습니다.
 
 ## 수정과 검증
 

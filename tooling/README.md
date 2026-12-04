@@ -10,7 +10,7 @@
 | --- | --- |
 | `make help` | Make 타깃 목록 |
 | `make deps` | macOS Homebrew로 Git·jq·ripgrep·gh 설치 |
-| `make doctor` | 기본 도구와 전역 설치 상태 진단 |
+| `make doctor` | 기본 도구와 전역 설치 상태, 적용한 전역 MCP 서버 진단 |
 | `make install-dry` / `make install` | legacy 전역 설치 미리보기 / 기존 항목 백업·교체 |
 | `make uninstall` | 기록에 따른 전역 링크 제거와 백업 복원 |
 | `make build` | 공통 규칙과 어댑터를 합쳐 `dist/` 생성 |
@@ -23,6 +23,7 @@
 - [legacy·managed 설치와 제거](../docs/install.md): `scripts/install.sh`, `scripts/uninstall.sh`
 - [프로젝트 점검·초기화](../docs/project-readiness.md): `scripts/project.sh`
 - [외부 스킬 관리](../docs/external-skills.md): `scripts/external-skills.sh`
+- [전역 MCP 서버 관리](../docs/mcp-servers.md): `scripts/mcp-servers.sh`
 - [개발 환경 프로필](../environment/README.md): `environment/profile.sh`
 
 ## 변경 절차
@@ -40,15 +41,16 @@
 
 `make check`는 필수 파일, 스킬·레지스트리 일관성, 깨진 심볼릭 링크, 셸 문법, 생성본 최신 여부, 경로 하드코딩, 비밀 패턴·파일명, 공통 규칙의 어댑터 중복, 설치 dry-run과 모든 회귀 테스트를 검사합니다. Markdown 링크 대상과 제목 앵커는 별도로 확인해야 합니다. GitHub Actions도 macOS에서 Python 3.11을 준비하고 같은 검사를 실행합니다.
 
-기본 검사는 외부 소스를 다운로드하거나 모델을 호출하지 않습니다. chezmoi가 없으면 환경 프로필의 실제 바이너리 통합 부분은 생략합니다. `make check`는 테스트의 표준 출력을 숨기므로 세부 통과·skip 내역은 개별 테스트를 직접 실행해 확인합니다. `check-sources.sh`는 별도의 네트워크 검사이며 비밀 값은 출력하지 않습니다. 실제 호스트 로딩·훅 신뢰 상태는 `make doctor`와 회귀 테스트의 보장 범위가 아닙니다.
+기본 검사는 외부 소스를 다운로드하거나 모델을 호출하지 않습니다. chezmoi가 없으면 환경 프로필의 실제 바이너리 통합 부분은 생략합니다. `make check`는 테스트의 표준 출력을 숨기므로 세부 통과·skip 내역은 개별 테스트를 직접 실행해 확인합니다. `check-sources.sh`는 별도의 네트워크 검사이며 비밀 값은 출력하지 않습니다. 실제 호스트 로딩·훅 신뢰 상태·MCP 서버 연결은 `make doctor`와 회귀 테스트의 보장 범위가 아닙니다.
 
 ## 구현의 공통 원본
 
 - `scripts/lib/owned-skills.sh`: 설치기와 진단기가 사용하는 owned 스킬 디렉터리 열거
 - `scripts/lib/install-layout.sh`: 고정 설치 항목과 레이아웃·소유권 판정
 - `scripts/check-owned-skills.sh`: owned 원본·발견용 별칭·registry의 일관성 검사
+- `scripts/external_skills.py`: 외부 스킬 명령의 구현. 레지스트리 ID 검사, 변경 잠금, 기록 쓰기는 전역 MCP 서버 명령(`scripts/mcp_servers.py`)도 함께 사용
 
-설치 런타임은 owned 스킬 선택에 TOML 파서를 요구하지 않습니다. 별도 외부 스킬 명령은 Python의 TOML 파서로 레지스트리와 잠금을 읽습니다.
+설치 런타임은 owned 스킬 선택에 TOML 파서를 요구하지 않습니다. 별도 외부 스킬 명령과 전역 MCP 서버 명령은 Python의 TOML 파서로 레지스트리를 읽습니다. doctor는 Python 3.11 이상일 때만 전역 MCP 서버 점검을 실행합니다.
 
 ## 평가
 
