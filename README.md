@@ -23,6 +23,8 @@ macOS에서 Homebrew를 쓴다면 여기서 `make deps`로 Git, jq, ripgrep, Git
 ./tooling/scripts/install.sh --dry-run --global --layout managed
 ```
 
+이미 쓰던 전역 지침이나 이름이 같은 스킬이 있으면 충돌로 표시됩니다. [유지할지 교체할지](docs/install.md#기존-전역-설정이-있을-때) 고른 뒤 진행하세요.
+
 출력을 확인한 뒤 설치하고 연결 상태를 점검하세요.
 
 ```bash

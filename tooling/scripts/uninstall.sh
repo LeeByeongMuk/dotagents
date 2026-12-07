@@ -112,6 +112,10 @@ else
   unlink "$manifest"
   if [[ "$recorded_layout" == managed ]]; then
     unlink "$metadata"
+    # The exclusions belonged to this install; a later one starts without them.
+    if [[ -f "${manifest}.excluded.tsv" || -L "${manifest}.excluded.tsv" ]]; then
+      rm -f "${manifest}.excluded.tsv"
+    fi
     echo "User-owned settings seeds and shared directories were preserved; remove the hook registration manually if no longer needed."
   fi
   manifest_dir="$(dirname "$manifest")"

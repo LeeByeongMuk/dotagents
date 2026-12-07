@@ -112,6 +112,27 @@ install_records() {
   ' "$manifest" "$manifest"
 }
 
+# Targets this machine keeps out of a managed install, one absolute path per
+# line. Data, never sourced. Prints the recorded targets; a damaged record is
+# an error so that no command guesses which targets the user kept.
+read_install_exclusions() {
+  local manifest="$1" root="$2" record line
+  record="${manifest}.excluded.tsv"
+  [[ -e "$record" || -L "$record" ]] || return 0
+  [[ -f "$record" && ! -L "$record" ]] || {
+    echo "error: the exclusion record must be a regular file: $record" >&2; return 1;
+  }
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" == "$root"/* && "$line" != *$'\t'* && "$line" != *'|'* ]] || {
+      echo "error: invalid exclusion record: $record" >&2; return 1;
+    }
+    case "/${line#"$root"/}/" in
+      *'/../'*|*'/./'*|*'//'*) echo "error: invalid exclusion record: $record" >&2; return 1 ;;
+    esac
+    printf '%s\n' "$line"
+  done < "$record"
+}
+
 # Parameters are the layout scope, installation root and expanded row fields.
 write_install_row() {
   local mode="$1" root="$2" target="$3" source="$4" backup="$5"
