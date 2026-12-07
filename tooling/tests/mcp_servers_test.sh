@@ -323,6 +323,10 @@ with tempfile.TemporaryDirectory(prefix='dotagents-mcp-test-') as directory:
         for arguments in (['sync', '--host', 'claude'], ['sync', '--host', 'claude', '--apply']):
             output = run(occupied, *arguments, ok=False)
             assert 'conflict: alpha' in output and 'do-not-print' not in output, label
+        # The plan stays ahead of the diagnostics when one reader captures both streams.
+        merged = subprocess.run([str(CLI), 'sync', '--host', 'claude'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, env=occupied.env).stdout
+        assert merged.index('config: ') < merged.index('conflict: alpha') < merged.index('error: '), (label, merged)
         assert before == snapshot(occupied) and not calls(occupied), label
 
     print('scenario: environment variables are declared by name and applied as references')

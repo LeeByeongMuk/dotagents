@@ -384,6 +384,9 @@ def main():
 if __name__ == "__main__":
     for number in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, on_stop)
+    # Diagnostics go to stderr and the plan to stdout. Keep the two in the order
+    # they were written when a pipe or an agent captures them together.
+    sys.stdout.reconfigure(line_buffering=True)
     try:
         sys.exit(main())
     except (ValueError, OSError, KeyError, TypeError, RuntimeError, tomllib.TOMLDecodeError, KeyboardInterrupt, Terminated) as error:
