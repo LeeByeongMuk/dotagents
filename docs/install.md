@@ -72,7 +72,7 @@ make doctor
 
 | 구성요소 | 기존 것을 유지 | 함께 사용 | dotagents로 교체 |
 | --- | --- | --- | --- |
-| 호스트 지침 (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`) | `--exclude <경로>` | Claude는 가능, Codex는 불가. [지침을 함께 쓰기](#지침을-함께-쓰기) | `--force`로 백업 후 교체 |
+| 호스트 지침 (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`) | `--exclude <경로>` | Claude Code와 Gemini CLI는 import 지원. [호스트별 방법](#지침을-함께-쓰기) | `--force`로 백업 후 교체 |
 | dotagents 스킬과 이름이 같은 기존 스킬 (`~/.claude/skills/<이름>`, `~/.agents/skills/<이름>`) | `--exclude <경로>` | 이름이 다른 스킬은 선택 없이 함께 유지 | `--force`로 백업 후 교체 |
 | 설정 (`~/.claude/settings.json`, `~/.codex/hooks.json`) | managed의 기본 동작 | 필수 훅 등록만 직접 추가. `make doctor`가 안내 | legacy 설치에서만 가능 |
 | 공통 `~/.agents/rules`·`hooks`·`templates` | 불가. 훅 등록과 지침이 이 경로를 사용 | 해당 없음 | `--force`로 백업 후 교체 |
@@ -116,8 +116,11 @@ make doctor
 | Claude Code, dotagents 지침을 기본으로 | `--force`로 교체한 뒤 백업된 기존 지침에서 유지할 내용을 `~/.claude/rules/` 아래 Markdown 파일로 옮깁니다. 이 디렉터리의 규칙은 모든 프로젝트에서 함께 로드됩니다. |
 | Claude Code, 내 지침을 기본으로 | `.claude/CLAUDE.md`를 제외해 유지하고, 그 파일에 `@<체크아웃 절대 경로>/dist/claude/CLAUDE.md` 한 줄을 추가해 생성된 지침을 불러옵니다. 체크아웃을 옮기면 이 줄을 직접 고칩니다. |
 | Codex | 전역 지침을 한 파일만 읽으므로 함께 쓸 수 없습니다. `AGENTS.override.md`가 있으면 그 파일, 없으면 `AGENTS.md`입니다. 유지와 교체 중 하나를 고르고 필요한 내용은 한 파일에 직접 옮겨 적습니다. |
+| Gemini CLI | `--exclude .gemini/GEMINI.md`로 기존 지침을 유지합니다. `dist/gemini/GEMINI.md`를 `~/.gemini/` 아래 빈 이름(예: `dotagents.md`)으로 복사하고, 기존 지침에 `@./dotagents.md`를 한 줄 추가합니다. 원본 갱신 후에는 사본도 갱신합니다. [Gemini CLI import 문법](https://geminicli.com/docs/reference/memport/) |
 
-두 지침이 서로 다른 말을 하면 호스트가 어느 쪽을 따를지 정해져 있지 않으므로 겹치는 내용은 한쪽에서 지웁니다. Claude Code의 Cowork 데스크톱 세션은 심볼릭 링크인 `~/.claude/CLAUDE.md`와 작업 디렉터리 밖을 가리키는 import를 읽지 않습니다. 위 내용은 [Claude Code 메모리 문서](https://code.claude.com/docs/en/memory)와 [Codex AGENTS.md 안내](https://developers.openai.com/codex/guides/agents-md)의 설명이며, dotagents의 테스트와 doctor는 호스트가 실제로 읽는지 확인하지 않습니다. Gemini에서 함께 쓰는 방법은 확인하지 않았습니다.
+두 지침이 서로 다른 말을 하면 호스트가 어느 쪽을 따를지 정해져 있지 않으므로 겹치는 내용은 한쪽에서 지웁니다. Claude Code의 Cowork 데스크톱 세션은 심볼릭 링크인 `~/.claude/CLAUDE.md`와 작업 디렉터리 밖을 가리키는 import를 읽지 않습니다. [Claude Code 메모리 문서](https://code.claude.com/docs/en/memory) · [Codex AGENTS.md 안내](https://developers.openai.com/codex/guides/agents-md)
+
+호스트가 실제로 읽은 내용은 해당 세션에서 확인합니다. Gemini CLI에서는 `/memory reload` 후 `/memory show`로 두 지침이 모두 들어갔는지 확인할 수 있습니다. [Gemini CLI 전역 지침과 메모리 명령](https://geminicli.com/docs/cli/gemini-md/)
 
 ## 갱신과 원본 이동
 
