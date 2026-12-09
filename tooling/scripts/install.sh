@@ -76,7 +76,7 @@ for path in "$target_root" "$REPO_ROOT"; do
   [[ "$path" != *$'\t'* && "$path" != *$'\n'* && "$path" != *'|'* ]] || fail "installation paths cannot contain tabs, newlines or pipes"
 done
 metadata="${manifest}.meta.tsv"
-read_install_layout "$manifest" "$target_root" || fail "invalid installation metadata; restore it before continuing"
+read_install_layout "$manifest" "$target_root" "$MODE" || fail "invalid installation metadata; restore it before continuing"
 if [[ "$MODE" == global ]]; then
   if [[ "$recorded_layout" != "$LAYOUT" && -f "$manifest" ]]; then
     fail "layout changes require explicit uninstall, then reinstall with --layout $LAYOUT"

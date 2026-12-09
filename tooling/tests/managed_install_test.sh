@@ -437,18 +437,23 @@ grep -Fq 'need --global --layout managed' "$TEST_ROOT/output" || fail 'the legac
 snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
 cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'a refused selection changed files'
 cp "$excluded_record" "$TEST_ROOT/good-exclusions"
-for damage in outside relative traversal separator directory; do
+for damage in outside relative traversal separator empty duplicate owned directory; do
   case "$damage" in
     outside) printf '%s\n' '/elsewhere/.claude/CLAUDE.md' > "$excluded_record" ;;
     relative) printf '%s\n' '.claude/CLAUDE.md' > "$excluded_record" ;;
     traversal) printf '%s\n' "$home_dir/.claude/../.claude/CLAUDE.md" > "$excluded_record" ;;
     separator) printf '%s\t%s\n' "$home_dir/.claude/CLAUDE.md" 'extra' > "$excluded_record" ;;
+    empty) : > "$excluded_record" ;;
+    duplicate) cat "$TEST_ROOT/good-exclusions" "$TEST_ROOT/good-exclusions" > "$excluded_record" ;;
+    owned) printf '%s\n' "$home_dir/.gemini/GEMINI.md" > "$excluded_record" ;;
     directory) rm "$excluded_record"; mkdir "$excluded_record" ;;
   esac
   snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/before"
   ! doctor || fail "a damaged exclusion record ($damage) was accepted by doctor"
   grep -Fq 'invalid: exclusion record' "$TEST_ROOT/output" || fail "doctor did not name the damaged exclusion record ($damage)"
   ! install_managed --force || fail "a damaged exclusion record ($damage) was accepted by install"
+  ! remove || fail "a damaged exclusion record ($damage) was accepted by uninstall"
+  grep -Fq "$excluded_record" "$TEST_ROOT/output" || fail "uninstall did not identify the damaged exclusion record ($damage)"
   snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
   cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail "a damaged exclusion record ($damage) caused changes"
   [[ "$damage" != directory ]] || rmdir "$excluded_record"
@@ -457,6 +462,18 @@ cp "$TEST_ROOT/good-exclusions" "$excluded_record"
 doctor || fail 'doctor rejected the restored exclusion record'
 
 echo 'scenario: uninstall ends the exclusions and leaves the kept files alone'
+mkdir "$TEST_ROOT/cleanup-bin"
+cat > "$TEST_ROOT/cleanup-bin/unlink" <<'WRAPPER'
+#!/usr/bin/env bash
+[[ "$1" != "$BLOCKED_EXCLUSIONS" ]] || exit 73
+exec "$REAL_UNLINK" "$@"
+WRAPPER
+chmod +x "$TEST_ROOT/cleanup-bin/unlink"
+real_unlink="$(command -v unlink)"
+if PATH="$TEST_ROOT/cleanup-bin:$PATH" REAL_UNLINK="$real_unlink" BLOCKED_EXCLUSIONS="$excluded_record" remove; then
+  fail 'uninstall reported success after exclusion cleanup failed'
+fi
+[[ -f "$metadata" && -f "$excluded_record" && "$(cat "$manifest")" == '# dotagents-layout=managed-v1' ]] || fail 'exclusion cleanup failure lost the remaining install state'
 remove
 [[ ! -e "$manifest" && ! -e "$metadata" && ! -e "$excluded_record" ]] || fail 'uninstall kept the exclusion record'
 [[ "$(cat "$home_dir/.claude/CLAUDE.md")" == 'my Claude instructions' ]] || fail 'uninstall changed an excluded entry point'
@@ -467,6 +484,17 @@ remove
 install_managed --dry-run
 grep -Fq '3 conflict(s) found' "$TEST_ROOT/output" || fail 'a new install inherited exclusions from a removed one'
 ! grep -Fq 'Excluded (' "$TEST_ROOT/output" || fail 'a new install without exclusions reported some'
+
+echo 'scenario: a fresh install cannot adopt orphaned exclusions'
+mkdir -p "$(dirname "$manifest")"
+cp "$TEST_ROOT/good-exclusions" "$excluded_record"
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/before"
+for command in install_managed install_legacy remove doctor; do
+  ! "$command" || fail "$command accepted orphaned exclusions"
+  grep -Fq 'exclusion record without a managed installation' "$TEST_ROOT/output" || fail "$command did not explain the orphaned record"
+done
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
+cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'orphaned exclusions caused changes'
 
 failure_bin="$TEST_ROOT/failure-bin"
 mkdir "$failure_bin"

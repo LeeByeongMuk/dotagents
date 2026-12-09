@@ -77,7 +77,7 @@ target_root<TAB><설치 홈의 절대 경로>
 
 필드 누락·중복·알 수 없는 키·지원하지 않는 버전·다른 target root·잘못된 source 형식·ledger 표식 누락은 중단 사유입니다. ledger와 metadata는 한 설치 transaction에서 저장하며 일반 오류·INT·TERM이면 이전 둘을 함께 복원합니다. SIGKILL·전원 차단이나 제거 명령 자체의 중단 rollback은 보장하지 않습니다.
 
-제외 기록은 `install.tsv.excluded.tsv`이며 제외한 대상의 절대 경로를 한 줄에 하나씩 담습니다. 제외가 없으면 파일도 없습니다. ledger·metadata와 같은 transaction에서 저장하고 일반 오류·INT·TERM이면 이전 기록을 함께 복원합니다. 일반 파일이 아니거나 target root 밖의 경로, 탭·`|`·`.`·`..` 요소가 든 줄이 있으면 설치와 doctor가 실패합니다. doctor는 제외한 호스트 지침과 스킬 링크를 검사하지 않고 `excluded:`로 표시합니다.
+제외 기록은 `install.tsv.excluded.tsv`이며 제외한 대상의 절대 경로를 한 줄에 하나씩 담습니다. 제외가 없으면 파일도 없습니다. ledger·metadata와 같은 transaction에서 저장하고 일반 오류·INT·TERM이면 이전 기록을 함께 복원합니다. 설치·제거·doctor는 빈 파일, 일반 파일이 아닌 기록, 중복 경로, ledger와 겹치는 경로를 거부합니다. target root 밖의 경로나 탭·`|`·`.`·`..` 요소가 든 줄도 오류입니다. managed 설치 기록 없이 제외 기록만 남았을 때는 이전 소유권을 확인해야 새로 설치할 수 있습니다. doctor는 제외한 호스트 지침과 스킬 링크를 `excluded:`로 표시합니다.
 
 doctor는 managed metadata에 기록된 원본을 검사합니다. 명령을 실행한 checkout이나 임의의 실제 `~/.agents` 디렉터리에서 소유권을 추정하지 않습니다. ledger와 metadata 중 하나만 사라졌으면 설치·제거·진단이 실패하며 먼저 기록을 복구해야 합니다. 부분 제거로 수정된 대상만 ledger에 남아 있어도 managed 표식과 metadata를 보존합니다. 둘 다 지운 상태의 소유권을 복구하는 탐색기는 제공하지 않습니다.
 

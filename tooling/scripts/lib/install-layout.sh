@@ -116,21 +116,28 @@ install_records() {
 # line. Data, never sourced. Prints the recorded targets; a damaged record is
 # an error so that no command guesses which targets the user kept.
 read_install_exclusions() {
-  local manifest="$1" root="$2" record line
+  local manifest="$1" root="$2" record
   record="${manifest}.excluded.tsv"
   [[ -e "$record" || -L "$record" ]] || return 0
   [[ -f "$record" && ! -L "$record" ]] || {
     echo "error: the exclusion record must be a regular file: $record" >&2; return 1;
   }
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    [[ "$line" == "$root"/* && "$line" != *$'\t'* && "$line" != *'|'* ]] || {
-      echo "error: invalid exclusion record: $record" >&2; return 1;
+  # An excluded path cannot also be an owned ledger entry. In that state
+  # uninstall cannot tell whether it should remove the link or preserve it.
+  DOTAGENTS_INSTALL_ROOT="$root" awk -F '\t' '
+    BEGIN { prefix=ENVIRON["DOTAGENTS_INSTALL_ROOT"] "/" }
+    FILENAME == ARGV[1] { owned[$1]=1; next }
+    {
+      path=substr($0, length(prefix)+1)
+      if (index($0, prefix) != 1 || !length(path) || $0 ~ /[\t|]/ ||
+          path ~ /(^|\/)\.\.?($|\/)|\/\/|^\/|\/$/ || owned[$0] || seen[$0]++) exit 1
+      count++
+      print
     }
-    case "/${line#"$root"/}/" in
-      *'/../'*|*'/./'*|*'//'*) echo "error: invalid exclusion record: $record" >&2; return 1 ;;
-    esac
-    printf '%s\n' "$line"
-  done < "$record"
+    END { if (!count) exit 1 }
+  ' "$manifest" "$record" || {
+    echo "error: invalid exclusion record: $record; review it alongside $manifest" >&2; return 1;
+  }
 }
 
 # Parameters are the layout scope, installation root and expanded row fields.
@@ -155,13 +162,17 @@ legacy_recorded_repository() {
 # format. Only managed installs need explicit metadata; a legacy .agents row or
 # an unrecorded legacy symlink remains supported by the calling diagnostic.
 read_install_layout() {
-  local manifest="$1" root="$2" metadata line key value count=0 keys='|'
+  local manifest="$1" root="$2" mode="${3:-global}" metadata line key value count=0 keys='|'
   metadata="${manifest}.meta.tsv"
   recorded_layout=legacy
   recorded_agents=''
   if [[ ! -e "$metadata" && ! -L "$metadata" ]]; then
     if [[ -f "$manifest" ]] && { grep -Fqx -- "$MANAGED_LEDGER_HEADER" "$manifest" || awk -F '\t' -v root="$root" 'index($1, root "/.agents/") == 1 { found=1 } END { exit !found }' "$manifest"; }; then
       echo "error: managed installation metadata is missing: $metadata; restore it before install/remove" >&2
+      return 1
+    fi
+    if [[ "$mode" == global && ( -e "${manifest}.excluded.tsv" || -L "${manifest}.excluded.tsv" ) ]]; then
+      echo "error: exclusion record without a managed installation: ${manifest}.excluded.tsv; restore its ledger and metadata or move the stale record aside" >&2
       return 1
     fi
     return 0
