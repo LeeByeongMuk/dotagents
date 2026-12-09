@@ -208,7 +208,10 @@ def blocked(conflicts):
             "or make the declaration match it, then rerun; nothing was changed")
 
 
-def host_cli(home, verb, name, *extra):
+def host_cli(home, config, verb, name, *extra):
+    selected = host_config(home).resolve()
+    require(selected == config, f"the Claude config changed from {config} to {selected} during this run; "
+            "rerun to review the selected config")
     command = [os.environ.get("CLAUDE_BIN") or "claude", "mcp", verb, "-s", "user", name, *extra]
     environment = dict(os.environ)
     if os.environ.get("DOTAGENTS_HOME"):
@@ -246,7 +249,6 @@ def main():
     host = args.host
     home = Path(os.environ.get("DOTAGENTS_HOME") or Path.home())
     state_path = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state") / "dotagents/mcp-servers.json"
-    config = host_config(home)
     # Doctor judges the installed checkout's declaration. Name it in the hint
     # when it is not this checkout's own, so the preview shows what was judged.
     preview = f"./tooling/scripts/mcp-servers.sh sync --host {host}"
@@ -262,6 +264,7 @@ def main():
     require(not os.environ.get("CLAUDE_CODE_CUSTOM_OAUTH_URL"),
             "CLAUDE_CODE_CUSTOM_OAUTH_URL is set; the Claude CLI may then keep its config in another file, "
             "which this command does not follow")
+    config = host_config(home).resolve()
 
     def survey():
         current = load_state(state_path)
@@ -328,10 +331,11 @@ def main():
                         # stays recorded between its two host commands: if the
                         # second one fails, the next run reports it and adds it.
                         if step in ("update", "remove"):
-                            host_cli(home, "remove", name)
+                            host_cli(home, config, "remove", name)
                             require(name not in host_servers(config), unseen)
                         if step in ("add", "update"):
-                            host_cli(home, "add-json", name, json.dumps(host_entry(desired[name]), separators=(",", ":")))
+                            host_cli(home, config, "add-json", name,
+                                     json.dumps(host_entry(desired[name]), separators=(",", ":")))
                             stored = host_servers(config)
                             require(name in stored, unseen)
                             require(observed(stored[name]) == desired[name],

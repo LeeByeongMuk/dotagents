@@ -65,6 +65,9 @@ elif arguments[:4] == ["mcp", "remove", "-s", "user"] and len(arguments) == 5:
 else:
     sys.exit("stub: unexpected arguments")
 config.write_text(json.dumps(data))
+if os.environ.get("STUB_SWITCH_AFTER") == str(len(calls) + 1):
+    legacy.parent.mkdir(exist_ok=True)
+    legacy.write_text(json.dumps({"mcpServers": {"beta": {"command": "my-beta"}}}))
 '''
 
 with tempfile.TemporaryDirectory(prefix='dotagents-mcp-test-') as directory:
@@ -385,6 +388,20 @@ with tempfile.TemporaryDirectory(prefix='dotagents-mcp-test-') as directory:
     assert applied(racing)['beta'] == {'command': 'beta-server', 'args': ['serve', '--mine'], 'env': {'TOKEN': 'do-not-print'}}
     assert recorded(racing)['beta']['args'] == ['serve'] and recorded(racing)['alpha']['args'] == ['serve', '--verbose']
     assert 'sync is blocked by beta' in run(racing, 'sync', '--host', 'claude', ok=False)
+
+    print('scenario: a new legacy config cannot redirect the next host command')
+    for action in ('remove', 'sync'):
+        switched = machine('switched-' + action)
+        registry(server('alpha'), server('beta'))
+        run(switched, 'sync', '--host', 'claude', '--apply')
+        # Switch after removing alpha. The next command would remove beta on
+        # uninstall, or re-add alpha to finish its update on sync.
+        registry(server('alpha', args=['new']), server('beta'))
+        output = run(switched, action, '--host', 'claude', '--apply', ok=False, STUB_SWITCH_AFTER='3')
+        assert 'the Claude config changed from' in output and calls(switched)[2:] == [remove('alpha')]
+        assert applied(switched, switched.home / '.claude/.config.json') == {'beta': {'command': 'my-beta'}}
+        assert set(applied(switched)) == {'beta'} and not switched.lock.exists()
+        assert set(recorded(switched)) == ({'beta'} if action == 'remove' else {'alpha', 'beta'})
 
     print('scenario: a host change that lands elsewhere or in another form is not recorded')
     registry(server('alpha'))
