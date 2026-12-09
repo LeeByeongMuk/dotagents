@@ -12,6 +12,7 @@ missing=0
 link_issue=0
 entry_issue=0
 mcp_issue=0
+excluded_targets=""
 
 check() {
   local kind="$1" name="$2" purpose="$3"
@@ -42,6 +43,11 @@ if ! read_install_layout "$manifest" "$target_root"; then
   link_issue=1
 elif [[ "$recorded_layout" == managed ]]; then
   installed_agents="$recorded_agents"
+  if ! excluded_targets="$(read_install_exclusions "$manifest" "$target_root" 2>/dev/null)"; then
+    echo "invalid: exclusion record (${manifest}.excluded.tsv); restore or remove it before reinstalling" >&2
+    excluded_targets=""
+    link_issue=1
+  fi
   if [[ -f "$installed_agents/rules/git.md" ]]; then
     installed_repo="$(dirname "$installed_agents")"
   else
@@ -78,6 +84,11 @@ else
   fi
 fi
 
+# A target the user excluded from a managed install is theirs by choice.
+is_excluded() {
+  [[ -n "$excluded_targets" ]] && grep -Fqx -- "$1" <<< "$excluded_targets"
+}
+
 check_link() {
   local target="$1" source="$2" label="$3"
   local fix="${4:-review the global install dry-run, then reinstall from the primary checkout}"
@@ -103,6 +114,11 @@ if [[ -n "$installed_repo" ]]; then
   while IFS='|' read -r relative source kind label; do
     target="$target_root/$relative"
     [[ "$kind" != root ]] || continue # legacy root already diagnosed above
+    # Only what the installer lets a machine exclude is skipped here.
+    if [[ "$kind" == host ]] && is_excluded "$target"; then
+      echo "excluded: $label ($target); left out of this install by choice"
+      continue
+    fi
     if [[ "$recorded_layout" == managed ]] && ! managed_target_parent "$target_root" "$target"; then
       link_issue=1
       continue
@@ -147,13 +163,17 @@ if [[ -n "$installed_repo" ]]; then
   # yet present in its install ledger. Do not use the calling worktree's set.
   if owned_skills="$(owned_skill_names "$installed_agents")"; then
     while IFS= read -r skill; do
-      if [[ "$recorded_layout" != managed ]] || managed_target_parent "$target_root" "$target_root/.claude/skills/$skill"; then
+      if is_excluded "$target_root/.claude/skills/$skill"; then
+        echo "excluded: Claude skill link ($skill); left out of this install by choice"
+      elif [[ "$recorded_layout" != managed ]] || managed_target_parent "$target_root" "$target_root/.claude/skills/$skill"; then
         check_link "$target_root/.claude/skills/$skill" "$installed_agents/skills/owned/$skill" "Claude skill link ($skill)"
       else
         link_issue=1
       fi
       if [[ "$recorded_layout" == managed ]]; then
-        if managed_target_parent "$target_root" "$target_root/.agents/skills/$skill"; then
+        if is_excluded "$target_root/.agents/skills/$skill"; then
+          echo "excluded: shared skill link ($skill); left out of this install by choice"
+        elif managed_target_parent "$target_root" "$target_root/.agents/skills/$skill"; then
           check_link "$target_root/.agents/skills/$skill" "$installed_agents/skills/owned/$skill" "shared skill link ($skill)"
         else
           link_issue=1

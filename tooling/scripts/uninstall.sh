@@ -47,7 +47,10 @@ else
 fi
 
 metadata="${manifest}.meta.tsv"
-read_install_layout "$manifest" "$target_root" || fail "invalid installation metadata; restore it before removal"
+read_install_layout "$manifest" "$target_root" "$MODE" || fail "invalid installation metadata; restore it before removal"
+if [[ "$recorded_layout" == managed ]]; then
+  read_install_exclusions "$manifest" "$target_root" >/dev/null || fail "review the exclusion record before removal"
+fi
 records="$(install_records "$manifest" "$MODE" "$target_root")" || fail "invalid project installation paths in $manifest"
 if [[ -f "$manifest" ]]; then
   previous_legacy_repo=""
@@ -108,11 +111,19 @@ if [[ -s "$remaining" ]] && { [[ "$recorded_layout" != managed ]] || grep -Fvxq 
   mv "$remaining" "$manifest"
   echo "Some entries were preserved; see $manifest" >&2
 else
-  unlink "$remaining"
-  unlink "$manifest"
   if [[ "$recorded_layout" == managed ]]; then
+    # All links are settled. If deleting the sidecar fails, a retry must
+    # resume cleanup without treating restored user files as modified links.
+    mv "$remaining" "$manifest"
+    if [[ -e "${manifest}.excluded.tsv" || -L "${manifest}.excluded.tsv" ]]; then
+      unlink "${manifest}.excluded.tsv"
+    fi
+    unlink "$manifest"
     unlink "$metadata"
     echo "User-owned settings seeds and shared directories were preserved; remove the hook registration manually if no longer needed."
+  else
+    unlink "$remaining"
+    unlink "$manifest"
   fi
   manifest_dir="$(dirname "$manifest")"
   if [[ "$MODE" == "global" && "$manifest_dir" == */dotagents ]]; then

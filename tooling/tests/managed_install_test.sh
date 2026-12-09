@@ -335,6 +335,167 @@ ln -s "$source_repo/agents/rules" "$home_dir/.agents/rules"
 ! resolve_promote "$source_repo/agents/skills/owned/dotagents-promote" || fail 'promotion inferred ownership from an unrecorded shared directory'
 source_repo="$old_repo"
 
+echo "scenario: an excluded entry point or skill stays the user's and the choice is remembered"
+use_home excluded
+excluded_record="${manifest}.excluded.tsv"
+mkdir -p "$home_dir/.claude/skills/usage-guide" "$home_dir/.codex"
+printf '%s\n' 'my Claude instructions' > "$home_dir/.claude/CLAUDE.md"
+printf '%s\n' 'my Codex instructions' > "$home_dir/.codex/AGENTS.md"
+printf '%s\n' 'my own skill' > "$home_dir/.claude/skills/usage-guide/SKILL.md"
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/before"
+install_managed --dry-run
+grep -Fq '3 conflict(s) found' "$TEST_ROOT/output" || fail 'preview missed the existing entry points and skill'
+grep -Fq -- '--exclude PATH' "$TEST_ROOT/output" || fail 'preview did not offer to keep an existing item'
+install_managed --dry-run --exclude .claude/CLAUDE.md --exclude "$home_dir/.claude/skills/usage-guide/"
+grep -Fq '1 conflict(s) found' "$TEST_ROOT/output" || fail 'excluded targets still counted as conflicts'
+grep -Fxq "Conflict (installation would stop): $home_dir/.codex/AGENTS.md" "$TEST_ROOT/output" || fail 'preview lost the conflict that was not excluded'
+for target in "$home_dir/.claude/CLAUDE.md" "$home_dir/.claude/skills/usage-guide"; do
+  grep -Fxq "  $target" "$TEST_ROOT/output" || fail "preview did not list the excluded target: $target"
+  ! grep -Fq "  $target -> " "$TEST_ROOT/output" || fail "preview still listed an excluded target as installed: $target"
+done
+! install_managed --exclude .claude/CLAUDE.md --exclude .claude/skills/usage-guide || fail 'a conflict that was not excluded did not stop the install'
+grep -Fq -- '--exclude PATH' "$TEST_ROOT/output" || fail 'the refusal did not offer to keep the existing item'
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
+cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'a preview or a refused install with exclusions changed files'
+install_managed --force --exclude .claude/CLAUDE.md --exclude .claude/skills/usage-guide
+[[ ! -L "$home_dir/.claude/CLAUDE.md" && "$(cat "$home_dir/.claude/CLAUDE.md")" == 'my Claude instructions' ]] || fail 'an excluded entry point was replaced'
+[[ ! -L "$home_dir/.claude/skills/usage-guide" && "$(cat "$home_dir/.claude/skills/usage-guide/SKILL.md")" == 'my own skill' ]] || fail 'an excluded skill was replaced'
+[[ "$(readlink "$home_dir/.codex/AGENTS.md")" == "$source_repo/dist/codex/AGENTS.md" ]] || fail '--force did not replace the conflict that was not excluded'
+[[ "$(readlink "$home_dir/.agents/skills/usage-guide")" == "$source_repo/agents/skills/owned/usage-guide" ]] || fail 'excluding the Claude skill link also left out the shared one'
+[[ -z "$(find "$home_dir/.claude" -name '*.dotagents-backup.*')" ]] || fail 'an excluded target was backed up'
+for target in "$home_dir/.claude/CLAUDE.md" "$home_dir/.claude/skills/usage-guide"; do
+  ! grep -Fq "$target"$'\t' "$manifest" || fail "an excluded target entered the ledger: $target"
+done
+printf '%s\n' "$home_dir/.claude/CLAUDE.md" "$home_dir/.claude/skills/usage-guide" | cmp -s - "$excluded_record" || fail 'the exclusions were not recorded'
+doctor || fail 'doctor rejected an install with exclusions'
+grep -Fxq "excluded: host entry point ($home_dir/.claude/CLAUDE.md); left out of this install by choice" "$TEST_ROOT/output" || fail 'doctor did not report the excluded entry point'
+grep -Fxq 'excluded: Claude skill link (usage-guide); left out of this install by choice' "$TEST_ROOT/output" || fail 'doctor did not report the excluded skill'
+grep -Fxq 'ok: shared skill link (usage-guide)' "$TEST_ROOT/output" || fail 'doctor stopped checking the shared link of an excluded Claude skill'
+# A plain reinstall follows the recorded choice, and a retired name is dropped from it.
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/before"
+printf '%s\n' "$home_dir/.claude/skills/no-longer-owned" >> "$excluded_record"
+install_managed
+grep -Fq 'Excluded (not managed on this machine' "$TEST_ROOT/output" || fail 'a reinstall did not show the recorded exclusions'
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
+cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'a reinstall did not keep exactly the recorded exclusions'
+
+echo 'scenario: including a target again applies the ordinary conflict rule'
+! install_managed --include .claude/CLAUDE.md || fail 'an included target with an existing file did not conflict'
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
+cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'a refused inclusion changed the install or the recorded choice'
+install_managed --force --include .claude/CLAUDE.md
+[[ "$(readlink "$home_dir/.claude/CLAUDE.md")" == "$source_repo/dist/claude/CLAUDE.md" ]] || fail 'an included entry point was not installed'
+printf '%s\n' "$home_dir/.claude/skills/usage-guide" | cmp -s - "$excluded_record" || fail 'the inclusion was not recorded'
+
+echo 'scenario: excluding an installed target removes the link and gives back what it replaced'
+unlink "$home_dir/.codex/AGENTS.md"
+printf '%s\n' 'rewritten by hand' > "$home_dir/.codex/AGENTS.md"
+codex_backup="$(awk -F '\t' -v target="$home_dir/.codex/AGENTS.md" '$1 == target { print $3 }' "$manifest")"
+claude_backup="$(awk -F '\t' -v target="$home_dir/.claude/CLAUDE.md" '$1 == target { print $3 }' "$manifest")"
+choices=(--exclude .claude/CLAUDE.md --exclude .codex/AGENTS.md --exclude .agents/skills/fsd-refactor)
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/before"
+install_managed --dry-run "${choices[@]}"
+grep -Fxq "Would restore backup: $claude_backup -> $home_dir/.claude/CLAUDE.md" "$TEST_ROOT/output" || fail 'preview missed backup restoration'
+grep -Fxq "Would remove managed link: $home_dir/.agents/skills/fsd-refactor" "$TEST_ROOT/output" || fail 'preview missed link removal'
+grep -Fxq "Would leave modified or missing target untouched: $home_dir/.codex/AGENTS.md" "$TEST_ROOT/output" || fail 'preview missed the user-edited target'
+grep -Fxq "Would keep earlier backup at: $codex_backup" "$TEST_ROOT/output" || fail 'preview missed the retained backup'
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
+cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'exclusion preview changed targets or state'
+install_managed "${choices[@]}"
+[[ ! -L "$home_dir/.claude/CLAUDE.md" && "$(cat "$home_dir/.claude/CLAUDE.md")" == 'my Claude instructions' ]] || fail 'excluding an installed entry point did not restore the original file'
+[[ ! -e "$home_dir/.agents/skills/fsd-refactor" && ! -L "$home_dir/.agents/skills/fsd-refactor" ]] || fail 'excluding a link with nothing behind it left the link'
+# A target changed since install is the user's now: it is kept and the ledger lets go of it.
+[[ "$(cat "$home_dir/.codex/AGENTS.md")" == 'rewritten by hand' ]] || fail 'an excluded target changed after install was replaced'
+[[ -f "$codex_backup" && "$(cat "$codex_backup")" == 'my Codex instructions' ]] || fail 'the earlier backup of an excluded target was lost'
+grep -Fxq "Its earlier backup remains at: $codex_backup" "$TEST_ROOT/output" || fail 'the remaining backup was not named'
+for target in "$home_dir/.claude/CLAUDE.md" "$home_dir/.codex/AGENTS.md" "$home_dir/.agents/skills/fsd-refactor"; do
+  ! grep -Fq "$target"$'\t' "$manifest" || fail "the ledger kept an excluded target: $target"
+done
+[[ "$(find "$home_dir" -name '*.dotagents-backup.*')" == "$codex_backup" ]] || fail 'excluding installed targets left other backups behind'
+doctor || fail 'doctor rejected targets excluded after install'
+[[ "$(grep -c '^excluded: ' "$TEST_ROOT/output")" -eq 4 ]] || fail 'doctor did not report every excluded target'
+
+echo 'scenario: a selection that cannot be meant and a damaged record are refused before any change'
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/before"
+refuse() {
+  local reason="$1"
+  shift
+  ! install_managed --force "$@" || fail "an invalid selection was accepted: $*"
+  grep -Fq "$reason" "$TEST_ROOT/output" || fail "an invalid selection was refused for another reason: $*"
+}
+refuse 'only host entry points and owned skill links can be excluded' --exclude .agents/rules
+refuse 'only host entry points and owned skill links can be excluded' --exclude .claude/settings.json
+refuse 'only host entry points and owned skill links can be excluded' --exclude .claude/skills/not-an-owned-skill
+refuse 'only host entry points and owned skill links can be excluded' --exclude ../outside
+refuse 'it is not excluded' --include .agents/skills/usage-guide
+refuse 'cannot exclude and include the same target' --exclude .claude/CLAUDE.md --include .claude/CLAUDE.md
+refuse 'requires a target path' --exclude
+! install_legacy --exclude .claude/CLAUDE.md || fail 'a legacy install accepted an exclusion'
+grep -Fq 'need --global --layout managed' "$TEST_ROOT/output" || fail 'the legacy refusal did not name the supported layout'
+! "$source_repo/tooling/scripts/install.sh" --project "$TEST_ROOT/project" --exclude CLAUDE.md > "$TEST_ROOT/output" 2>&1 || fail 'a project install accepted an exclusion'
+[[ -z "$(find "$TEST_ROOT/project" -mindepth 1 -print)" ]] || fail 'a refused project exclusion mutated the project'
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
+cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'a refused selection changed files'
+cp "$excluded_record" "$TEST_ROOT/good-exclusions"
+for damage in outside relative traversal separator empty duplicate owned directory; do
+  case "$damage" in
+    outside) printf '%s\n' '/elsewhere/.claude/CLAUDE.md' > "$excluded_record" ;;
+    relative) printf '%s\n' '.claude/CLAUDE.md' > "$excluded_record" ;;
+    traversal) printf '%s\n' "$home_dir/.claude/../.claude/CLAUDE.md" > "$excluded_record" ;;
+    separator) printf '%s\t%s\n' "$home_dir/.claude/CLAUDE.md" 'extra' > "$excluded_record" ;;
+    empty) : > "$excluded_record" ;;
+    duplicate) cat "$TEST_ROOT/good-exclusions" "$TEST_ROOT/good-exclusions" > "$excluded_record" ;;
+    owned) printf '%s\n' "$home_dir/.gemini/GEMINI.md" > "$excluded_record" ;;
+    directory) rm "$excluded_record"; mkdir "$excluded_record" ;;
+  esac
+  snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/before"
+  ! doctor || fail "a damaged exclusion record ($damage) was accepted by doctor"
+  grep -Fq 'invalid: exclusion record' "$TEST_ROOT/output" || fail "doctor did not name the damaged exclusion record ($damage)"
+  ! install_managed --force || fail "a damaged exclusion record ($damage) was accepted by install"
+  ! remove || fail "a damaged exclusion record ($damage) was accepted by uninstall"
+  grep -Fq "$excluded_record" "$TEST_ROOT/output" || fail "uninstall did not identify the damaged exclusion record ($damage)"
+  snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
+  cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail "a damaged exclusion record ($damage) caused changes"
+  [[ "$damage" != directory ]] || rmdir "$excluded_record"
+done
+cp "$TEST_ROOT/good-exclusions" "$excluded_record"
+doctor || fail 'doctor rejected the restored exclusion record'
+
+echo 'scenario: uninstall ends the exclusions and leaves the kept files alone'
+mkdir "$TEST_ROOT/cleanup-bin"
+cat > "$TEST_ROOT/cleanup-bin/unlink" <<'WRAPPER'
+#!/usr/bin/env bash
+[[ "$1" != "$BLOCKED_EXCLUSIONS" ]] || exit 73
+exec "$REAL_UNLINK" "$@"
+WRAPPER
+chmod +x "$TEST_ROOT/cleanup-bin/unlink"
+real_unlink="$(command -v unlink)"
+if PATH="$TEST_ROOT/cleanup-bin:$PATH" REAL_UNLINK="$real_unlink" BLOCKED_EXCLUSIONS="$excluded_record" remove; then
+  fail 'uninstall reported success after exclusion cleanup failed'
+fi
+[[ -f "$metadata" && -f "$excluded_record" && "$(cat "$manifest")" == '# dotagents-layout=managed-v1' ]] || fail 'exclusion cleanup failure lost the remaining install state'
+remove
+[[ ! -e "$manifest" && ! -e "$metadata" && ! -e "$excluded_record" ]] || fail 'uninstall kept the exclusion record'
+[[ "$(cat "$home_dir/.claude/CLAUDE.md")" == 'my Claude instructions' ]] || fail 'uninstall changed an excluded entry point'
+[[ "$(cat "$home_dir/.codex/AGENTS.md")" == 'rewritten by hand' ]] || fail 'uninstall changed an excluded target that the user rewrote'
+[[ "$(cat "$home_dir/.claude/skills/usage-guide/SKILL.md")" == 'my own skill' ]] || fail 'uninstall changed an excluded skill'
+[[ -z "$(find "$home_dir" -type l -print)" ]] || fail 'uninstall left links behind'
+# The kept files conflict again: a later install does not inherit the choice.
+install_managed --dry-run
+grep -Fq '3 conflict(s) found' "$TEST_ROOT/output" || fail 'a new install inherited exclusions from a removed one'
+! grep -Fq 'Excluded (' "$TEST_ROOT/output" || fail 'a new install without exclusions reported some'
+
+echo 'scenario: a fresh install cannot adopt orphaned exclusions'
+mkdir -p "$(dirname "$manifest")"
+cp "$TEST_ROOT/good-exclusions" "$excluded_record"
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/before"
+for command in install_managed install_legacy remove doctor; do
+  ! "$command" || fail "$command accepted orphaned exclusions"
+  grep -Fq 'exclusion record without a managed installation' "$TEST_ROOT/output" || fail "$command did not explain the orphaned record"
+done
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
+cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'orphaned exclusions caused changes'
+
 failure_bin="$TEST_ROOT/failure-bin"
 mkdir "$failure_bin"
 export MANAGED_TEST_LN="$(command -v ln)" MANAGED_TEST_MV="$(command -v mv)"
@@ -435,6 +596,47 @@ for signal in error INT TERM; do
     [[ -z "$(find "$home_dir" "$state_dir" -name '*.dotagents-backup.*' -o -name '*.transaction.*' -o -name '.dotagents-seed.*')" ]] || fail "$stage $signal left recovery files after successful rollback"
   done
 done
+
+echo 'scenario: an interrupted exclusion record restores the links and the previous choice'
+use_home rollback-exclusions
+excluded_record="${manifest}.excluded.tsv"
+mkdir -p "$home_dir/.claude"
+printf '%s\n' 'original host rules' > "$home_dir/.claude/CLAUDE.md"
+for signal in error INT TERM; do
+  if PATH="$failure_bin:$PATH" FAIL_OPERATION=mv FAIL_TARGET="$excluded_record" FAIL_SIGNAL="$signal" install_managed --exclude .claude/CLAUDE.md; then
+    fail "exclusion record $signal injection did not fail"
+  fi
+  [[ "$(cat "$home_dir/.claude/CLAUDE.md")" == 'original host rules' ]] || fail "exclusion record $signal changed the excluded file"
+  [[ ! -e "$manifest" && ! -e "$metadata" && ! -e "$excluded_record" ]] || fail "exclusion record $signal committed partial state"
+  [[ ! -e "$home_dir/.claude/settings.json" && ! -e "$home_dir/.codex/hooks.json" ]] || fail "exclusion record $signal left uncommitted seeds"
+  [[ -z "$(find "$home_dir" -type l -print)" ]] || fail "exclusion record $signal left installed links"
+  [[ -z "$(find "$home_dir" "$state_dir" -name '*.dotagents-backup.*' -o -name '*.transaction.*' -o -name '.dotagents-seed.*')" ]] || fail "exclusion record $signal left recovery files after successful rollback"
+done
+install_managed --exclude .claude/CLAUDE.md
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/before"
+for change in '--exclude .codex/AGENTS.md' '--force --include .claude/CLAUDE.md'; do
+  read -r -a arguments <<< "$change"
+  if PATH="$failure_bin:$PATH" FAIL_OPERATION=mv FAIL_TARGET="$metadata" FAIL_SIGNAL=TERM install_managed "${arguments[@]}"; then
+    fail "an interrupted change of exclusions did not fail: $change"
+  fi
+  snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
+  cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail "an interrupted change of exclusions was not undone: $change"
+done
+if PATH="$failure_bin:$PATH" FAIL_OPERATION=mv FAIL_TARGET="$excluded_record" FAIL_SIGNAL=TERM install_managed --exclude .codex/AGENTS.md; then
+  fail 'an interrupted exclusion record update did not fail'
+fi
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
+cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'an interrupted exclusion record update did not restore the previous choice'
+install_managed --force --include .claude/CLAUDE.md
+[[ ! -e "$excluded_record" ]] || fail 'the exclusion record outlived its last entry'
+[[ "$(readlink "$home_dir/.claude/CLAUDE.md")" == "$source_repo/dist/claude/CLAUDE.md" ]] || fail 'the last included target was not installed'
+# An unreadable record is a failure of its own, even when every link is in place.
+doctor || fail 'doctor rejected a complete install without exclusions'
+printf '%s\n' 'not-an-absolute-target' > "$excluded_record"
+! doctor || fail 'doctor passed a complete install with an unreadable exclusion record'
+rm "$excluded_record"
+remove
+[[ "$(cat "$home_dir/.claude/CLAUDE.md")" == 'original host rules' ]] || fail 'uninstall after an inclusion lost the original file'
 
 echo 'scenario: a failed upgrade restores the previous ledger and metadata together'
 use_home failed-upgrade
