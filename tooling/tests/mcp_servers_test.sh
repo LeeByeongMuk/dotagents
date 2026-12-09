@@ -65,6 +65,9 @@ elif arguments[:4] == ["mcp", "remove", "-s", "user"] and len(arguments) == 5:
 else:
     sys.exit("stub: unexpected arguments")
 config.write_text(json.dumps(data))
+if os.environ.get("STUB_SWITCH_AFTER") == str(len(calls) + 1):
+    legacy.parent.mkdir(exist_ok=True)
+    legacy.write_text(json.dumps({"mcpServers": {"beta": {"command": "my-beta"}}}))
 '''
 
 with tempfile.TemporaryDirectory(prefix='dotagents-mcp-test-') as directory:
@@ -532,6 +535,20 @@ with tempfile.TemporaryDirectory(prefix='dotagents-mcp-test-') as directory:
     assert recorded(racing)['beta']['args'] == ['serve'] and recorded(racing)['alpha']['args'] == ['serve', '--verbose']
     assert 'sync is blocked by beta' in run(racing, 'sync', '--host', 'claude', ok=False)
 
+    print('scenario: a new legacy config cannot redirect the next host command')
+    for action in ('remove', 'sync'):
+        switched = machine('switched-' + action)
+        registry(server('alpha'), server('beta'))
+        run(switched, 'sync', '--host', 'claude', '--apply')
+        # Switch after removing alpha. The next command would remove beta on
+        # uninstall, or re-add alpha to finish its update on sync.
+        registry(server('alpha', args=['new']), server('beta'))
+        output = run(switched, action, '--host', 'claude', '--apply', ok=False, STUB_SWITCH_AFTER='3')
+        assert 'the Claude config changed from' in output and calls(switched)[2:] == [remove('alpha')]
+        assert applied(switched, switched.home / '.claude/.config.json') == {'beta': {'command': 'my-beta'}}
+        assert set(applied(switched)) == {'beta'} and not switched.lock.exists()
+        assert set(recorded(switched)) == ({'beta'} if action == 'remove' else {'alpha', 'beta'})
+
     print('scenario: a host change that lands elsewhere or in another form is not recorded')
     registry(server('alpha'))
     astray = machine('astray')
@@ -544,6 +561,24 @@ with tempfile.TemporaryDirectory(prefix='dotagents-mcp-test-') as directory:
     assert 'the host stored alpha in a form this command does not recognise' in output
     assert 'alpha' in applied(reshaped) and not reshaped.state.exists() and not reshaped.lock.exists()
     assert 'sync is blocked by alpha' in run(reshaped, 'sync', '--host', 'claude', ok=False)
+
+    print('scenario: SIGHUP at lock acquisition releases the lock before any host change')
+    interrupted = machine('interrupted-acquisition')
+    interrupt_at_lock = '''import os, runpy, signal, sys
+from pathlib import Path
+mkdir = Path.mkdir
+def interrupt(path, *args, **kwargs):
+    mkdir(path, *args, **kwargs)
+    if path.name == ".mcp-servers.lock":
+        os.kill(os.getpid(), signal.SIGHUP)
+Path.mkdir = interrupt
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+'''
+    result = subprocess.run(['python3', '-c', interrupt_at_lock, str(SCRIPT), 'sync', '--host', 'claude', '--apply'],
+                            capture_output=True, text=True, env=interrupted.env)
+    assert result.returncode == 1 and result.stderr == 'error: terminated\n', result.stderr
+    assert not interrupted.lock.exists() and not interrupted.state.exists() and not calls(interrupted)
 
     print('scenario: a stop request waits for the host command in flight, and a hung one is ended')
     registry(server('alpha'), server('beta'))
