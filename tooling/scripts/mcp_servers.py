@@ -309,7 +309,10 @@ def main():
         guarded = (was_excluded | set(args.exclude)) - set(args.include)
         desired = {name: server for name, server in offered.items() if name not in guarded}
         actual = host_servers(config)
-        found, clashes = plan(desired, record["servers"], actual, guarded)
+        # Older interrupted syncs can list an excluded name as still owned.
+        # Including it again must use the ordinary rules for an unowned server.
+        servers = {name: server for name, server in record["servers"].items() if name not in args.include}
+        found, clashes = plan(desired, servers, actual, guarded)
         # Removal ends every exclusion together with the record it lives in.
         kept = set() if args.action == "remove" else guarded
         choices = ([("exclude", name) for name in sorted(kept - was_excluded)]
@@ -319,7 +322,8 @@ def main():
             # Exclusions that already stood before this run and need no step.
             standing=sorted(name for name in kept & was_excluded
                             if name in offered and name not in record["servers"]))
-        return current, record["servers"], desired, actual, choices + found, clashes, choice
+        steps = found + choices if args.action == "remove" else choices + found
+        return current, servers, desired, actual, steps, clashes, choice
 
     state, servers, desired, actual, steps, conflicts, choice = survey()
     changes = [step for step in steps if step[0] != "keep"]
@@ -347,11 +351,13 @@ def main():
         lock = state_path.parent / ".mcp-servers.lock"
         state_path.parent.mkdir(parents=True, exist_ok=True)
 
-        def save():
-            if servers or choice.excluded:
-                state["hosts"][host] = {"config": str(config), "servers": servers}
-                if choice.excluded:
-                    state["hosts"][host]["excluded"] = sorted(choice.excluded)
+        def save(exclusions):
+            # A saved exclusion relinquishes ownership in the same write.
+            owned = {name: server for name, server in servers.items() if name not in exclusions}
+            if owned or exclusions:
+                state["hosts"][host] = {"config": str(config), "servers": owned}
+                if exclusions:
+                    state["hosts"][host]["excluded"] = sorted(exclusions)
             else:
                 state["hosts"].pop(host, None)
             if state["hosts"]:
@@ -377,13 +383,14 @@ def main():
                 # so a later failure does not lose the choice. Additions go next.
                 # They cannot lose anything, so a CLI that writes to another
                 # config file is caught before any removal.
-                order = {"exclude": 0, "include": 0, "add": 1}
+                # Removal clears exclusions only after all host operations finish.
+                order = {"exclude": 0, "include": 3 if args.action == "remove" else 0, "add": 1}
                 for step, name in sorted(steps, key=lambda item: (order.get(item[0], 2), item[1])):
                     if step == "keep":
                         continue
                     with one_server():
                         if step in ("exclude", "include"):
-                            save()  # the whole exclusion list is written with the record
+                            save(choice.excluded)
                             print(f"applied: {step} {name}")
                             continue
                         expect(step, name)
@@ -405,7 +412,7 @@ def main():
                             del servers[name]
                         else:
                             servers[name] = desired[name]
-                        save()
+                        save(choice.guarded)
                         print(f"applied: {step} {name}")
         except FileExistsError as error:
             if str(error.filename) != str(lock):

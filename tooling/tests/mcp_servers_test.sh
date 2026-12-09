@@ -446,11 +446,30 @@ with tempfile.TemporaryDirectory(prefix='dotagents-mcp-test-') as directory:
     torn.state.write_text(json.dumps({'version': 1, 'hosts': {'claude': {
         'config': str(torn.config), 'excluded': ['alpha'],
         'servers': {'alpha': {'command': 'alpha-server', 'args': ['serve'], 'env': []}}}}}))
+    registry(server('alpha', args=['serve', '--new']), server('beta'))
+    before = snapshot(torn)
+    assert 'sync is blocked by alpha' in run(torn, 'sync', '--host', 'claude', '--include', 'alpha', '--apply', ok=False)
+    assert before == snapshot(torn)
+    registry(server('alpha'), server('beta'))
     assert 'pending: global MCP server (alpha): excluded on this machine; kept on the host' in run(torn, 'status', '--host', 'claude', ok=False)
     assert 'plan: release alpha (excluded on this machine' in run(torn, 'remove', '--host', 'claude')
     run(torn, 'sync', '--host', 'claude', '--apply')
     assert set(recorded(torn)) == {'beta'} and excluded(torn) == ['alpha'] and applied(torn)['alpha'] == entry('alpha')
     assert calls(torn) == [add('beta')]
+
+    print('scenario: failed sync and removal both preserve a released server across retries')
+    registry(server('alpha'), server('beta'))
+    retry = machine('retry')
+    run(retry, 'sync', '--host', 'claude', '--apply')
+    registry(server('alpha'), server('beta'), server('gamma'))
+    run(retry, 'sync', '--host', 'claude', '--exclude', 'beta', '--apply', ok=False, STUB_FAIL_AT='3')
+    assert set(recorded(retry)) == {'alpha'} and excluded(retry) == ['beta']
+    run(retry, 'remove', '--host', 'claude', '--apply', ok=False, STUB_FAIL_AT='4')
+    assert set(recorded(retry)) == {'alpha'} and excluded(retry) == ['beta']
+    assert 'excluded: beta' in run(retry, 'sync', '--host', 'claude')
+    run(retry, 'remove', '--host', 'claude', '--apply')
+    assert not retry.state.exists() and applied(retry) == {'beta': entry('beta')}
+    assert calls(retry) == [add('alpha'), add('beta'), add('gamma'), remove('alpha'), remove('alpha')]
 
     print('scenario: environment variables are declared by name and applied as references')
     registry(server('alpha', env=['ALPHA_TOKEN', 'ALPHA_HOME']))
