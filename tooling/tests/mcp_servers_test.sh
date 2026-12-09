@@ -416,6 +416,24 @@ with tempfile.TemporaryDirectory(prefix='dotagents-mcp-test-') as directory:
     assert 'alpha' in applied(reshaped) and not reshaped.state.exists() and not reshaped.lock.exists()
     assert 'sync is blocked by alpha' in run(reshaped, 'sync', '--host', 'claude', ok=False)
 
+    print('scenario: SIGHUP at lock acquisition releases the lock before any host change')
+    interrupted = machine('interrupted-acquisition')
+    interrupt_at_lock = '''import os, runpy, signal, sys
+from pathlib import Path
+mkdir = Path.mkdir
+def interrupt(path, *args, **kwargs):
+    mkdir(path, *args, **kwargs)
+    if path.name == ".mcp-servers.lock":
+        os.kill(os.getpid(), signal.SIGHUP)
+Path.mkdir = interrupt
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+'''
+    result = subprocess.run(['python3', '-c', interrupt_at_lock, str(SCRIPT), 'sync', '--host', 'claude', '--apply'],
+                            capture_output=True, text=True, env=interrupted.env)
+    assert result.returncode == 1 and result.stderr == 'error: terminated\n', result.stderr
+    assert not interrupted.lock.exists() and not interrupted.state.exists() and not calls(interrupted)
+
     print('scenario: a stop request waits for the host command in flight, and a hung one is ended')
     registry(server('alpha'), server('beta'))
     paused = machine('paused')
