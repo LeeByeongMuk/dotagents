@@ -5,8 +5,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/dotagents-doctor-test.XXXXXX")"
 trap 'rm -r "$TEST_ROOT"' EXIT
-# The global MCP check follows CLAUDE_CONFIG_DIR; keep the fixture home in charge.
-unset CLAUDE_CONFIG_DIR
+# Exercise the fixture's default Claude config even in a customized shell.
+unset CLAUDE_CONFIG_DIR CLAUDE_CODE_CUSTOM_OAUTH_URL
 
 fail() { echo "test failed: $*" >&2; exit 1; }
 
