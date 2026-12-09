@@ -58,6 +58,9 @@ required=(
   tooling/scripts/build.sh
   tooling/scripts/check-sources.sh
   tooling/scripts/doctor.sh
+  tooling/scripts/mcp-servers.sh tooling/scripts/mcp_servers.py
+  tooling/scripts/external_skills.py
+  tooling/tests/mcp_servers_test.sh
   tooling/scripts/lib/owned-skills.sh
   tooling/scripts/lib/install-layout.sh
   agents/adapters/claude/hooks.example.json
