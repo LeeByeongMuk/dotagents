@@ -391,7 +391,17 @@ echo 'scenario: excluding an installed target removes the link and gives back wh
 unlink "$home_dir/.codex/AGENTS.md"
 printf '%s\n' 'rewritten by hand' > "$home_dir/.codex/AGENTS.md"
 codex_backup="$(awk -F '\t' -v target="$home_dir/.codex/AGENTS.md" '$1 == target { print $3 }' "$manifest")"
-install_managed --exclude .claude/CLAUDE.md --exclude .codex/AGENTS.md --exclude .agents/skills/fsd-refactor
+claude_backup="$(awk -F '\t' -v target="$home_dir/.claude/CLAUDE.md" '$1 == target { print $3 }' "$manifest")"
+choices=(--exclude .claude/CLAUDE.md --exclude .codex/AGENTS.md --exclude .agents/skills/fsd-refactor)
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/before"
+install_managed --dry-run "${choices[@]}"
+grep -Fxq "Would restore backup: $claude_backup -> $home_dir/.claude/CLAUDE.md" "$TEST_ROOT/output" || fail 'preview missed backup restoration'
+grep -Fxq "Would remove managed link: $home_dir/.agents/skills/fsd-refactor" "$TEST_ROOT/output" || fail 'preview missed link removal'
+grep -Fxq "Would leave modified or missing target untouched: $home_dir/.codex/AGENTS.md" "$TEST_ROOT/output" || fail 'preview missed the user-edited target'
+grep -Fxq "Would keep earlier backup at: $codex_backup" "$TEST_ROOT/output" || fail 'preview missed the retained backup'
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
+cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'exclusion preview changed targets or state'
+install_managed "${choices[@]}"
 [[ ! -L "$home_dir/.claude/CLAUDE.md" && "$(cat "$home_dir/.claude/CLAUDE.md")" == 'my Claude instructions' ]] || fail 'excluding an installed entry point did not restore the original file'
 [[ ! -e "$home_dir/.agents/skills/fsd-refactor" && ! -L "$home_dir/.agents/skills/fsd-refactor" ]] || fail 'excluding a link with nothing behind it left the link'
 # A target changed since install is the user's now: it is kept and the ledger lets go of it.

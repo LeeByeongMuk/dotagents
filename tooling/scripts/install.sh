@@ -290,20 +290,29 @@ is_current_target() {
   return 1
 }
 
-# Targets an earlier install recorded that this version no longer declares.
+# Previously installed targets that are now retired or excluded.
 retired=()
 if [[ -f "$manifest" ]]; then
-  while IFS=$'\t' read -r target _ _; do
+  while IFS=$'\t' read -r target source backup; do
     [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
     if ! is_current_target "$target"; then
       validate_target_parent "$target"
       retired+=("$target")
+      if [[ "$DRY_RUN" -eq 1 ]]; then
+        if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
+          echo "Would remove managed link: $target"
+          if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) ]]; then
+            echo "Would restore backup: $backup -> $target"
+          fi
+        else
+          echo "Would leave modified or missing target untouched: $target"
+          if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) ]]; then
+            echo "Would keep earlier backup at: $backup"
+          fi
+        fi
+      fi
     fi
   done <<< "$records"
-fi
-if [[ ${#retired[@]} -gt 0 ]]; then
-  echo "Retired targets to remove:"
-  printf '  %s\n' "${retired[@]}"
 fi
 
 conflicts=()
