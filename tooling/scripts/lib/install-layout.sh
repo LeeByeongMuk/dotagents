@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 MANAGED_LEDGER_HEADER='# dotagents-layout=managed-v1'
+REMOVAL_HEADER='# dotagents-removal-complete-v1'
 
 # Fixed installation declarations and the bounded global managed-layout contract.
 # Format: target relative to home/project | source | kind | diagnostic label.
@@ -166,6 +167,10 @@ read_install_layout() {
   metadata="${manifest}.meta.tsv"
   recorded_layout=legacy
   recorded_agents=''
+  if [[ -f "$manifest" && "$(head -n 1 "$manifest")" == "$REMOVAL_HEADER" ]]; then
+    echo "error: final removal cleanup pending in $manifest; rerun uninstall.sh --global for the recorded home" >&2
+    return 1
+  fi
   if [[ ! -e "$metadata" && ! -L "$metadata" ]]; then
     if [[ -f "$manifest" ]] && { grep -Fqx -- "$MANAGED_LEDGER_HEADER" "$manifest" || awk -F '\t' -v root="$root" 'index($1, root "/.agents/") == 1 { found=1 } END { exit !found }' "$manifest"; }; then
       echo "error: managed installation metadata is missing: $metadata; restore it before install/remove" >&2

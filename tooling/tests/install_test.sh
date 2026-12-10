@@ -266,6 +266,7 @@ failure_bin="$TEST_ROOT/failure-bin"
 mkdir -p "$failure_bin"
 export INSTALL_TEST_REAL_LN="$(command -v ln)"
 export INSTALL_TEST_REAL_MV="$(command -v mv)"
+export INSTALL_TEST_REAL_UNLINK="$(command -v unlink)"
 cat > "$failure_bin/ln" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -282,6 +283,7 @@ EOF
 cat > "$failure_bin/mv" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "$1" == "${INSTALL_TEST_FAIL_RESTORE:-}" ]]; then exit 73; fi
 if [[ "$1" == *.transaction.*/install.tsv && "${INSTALL_TEST_FAIL_MANIFEST:-}" == "$2" ]]; then
   if [[ "${INSTALL_TEST_SIGNAL:-error}" != "error" ]]; then
     "$INSTALL_TEST_REAL_MV" "$@"
@@ -292,11 +294,62 @@ if [[ "$1" == *.transaction.*/install.tsv && "${INSTALL_TEST_FAIL_MANIFEST:-}" =
 fi
 exec "$INSTALL_TEST_REAL_MV" "$@"
 EOF
+cat > "$failure_bin/unlink" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == "${INSTALL_TEST_FAIL_UNLINK:-}" ]]; then exit 73; fi
+exec "$INSTALL_TEST_REAL_UNLINK" "$@"
+EOF
 cat > "$failure_bin/date" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' '20000101000000'
 EOF
-chmod +x "$failure_bin/ln" "$failure_bin/mv" "$failure_bin/date"
+chmod +x "$failure_bin/ln" "$failure_bin/mv" "$failure_bin/date" "$failure_bin/unlink"
+
+echo "scenario: retry restores the backup of a legacy link after a move fails"
+retry_home="$TEST_ROOT/uninstall-retry"
+retry_state="$TEST_ROOT/uninstall-state"
+retry_manifest="$retry_state/dotagents/install.tsv"
+mkdir -p "$retry_home/.claude" "$retry_state/dotagents"
+for link in first second third; do
+  target="$retry_home/.claude/$link"
+  ln -s "$REPO_ROOT/README.md" "$target"
+  printf 'original %s\n' "$link" > "$target.backup"
+  printf '%s\t%s\t%s\n' "$target" "$REPO_ROOT/README.md" "$target.backup" >> "$retry_manifest"
+done
+retry_remove() {
+  DOTAGENTS_HOME="$retry_home" XDG_STATE_HOME="$retry_state" "$REPO_ROOT/tooling/scripts/uninstall.sh" --global
+}
+if PATH="$failure_bin:$PATH" INSTALL_TEST_FAIL_RESTORE="$retry_home/.claude/second.backup" retry_remove >/dev/null 2>&1; then
+  fail 'failed backup restore reported success'
+fi
+[[ "$(cat "$retry_home/.claude/first")" == 'original first' && ! -e "$retry_home/.claude/first.backup" ]] || fail 'first backup was not restored'
+! grep -Fq "$retry_home/.claude/first" "$retry_manifest" || fail 'completed removal remained in the ledger'
+assert_link "$retry_home/.claude/second"
+assert_link "$retry_home/.claude/third"
+[[ "$(wc -l < "$retry_manifest")" -eq 2 ]] || fail 'retry lost the remaining rows'
+if PATH="$failure_bin:$PATH" INSTALL_TEST_FAIL_UNLINK="$retry_manifest" retry_remove >/dev/null 2>&1; then
+  fail 'failed final legacy ledger cleanup reported success'
+fi
+[[ -f "$retry_manifest" && ! -s "$retry_manifest" ]] || fail 'completed legacy rows survived final cleanup failure'
+retry_remove >/dev/null
+for link in second third; do
+  [[ "$(cat "$retry_home/.claude/$link")" == "original $link" && ! -e "$retry_home/.claude/$link.backup" ]] || fail "retry left an unrestored backup: $link"
+done
+[[ ! -e "$retry_manifest" ]] || fail 'retry left the completed ledger'
+
+echo "scenario: project removal can retry a failed final ledger cleanup"
+cleanup_project="$TEST_ROOT/project-cleanup-retry"
+mkdir "$cleanup_project"
+printf '%s\n' 'original project rules' > "$cleanup_project/AGENTS.md"
+"$REPO_ROOT/tooling/scripts/install.sh" --project "$cleanup_project" --force >/dev/null
+cleanup_manifest="$cleanup_project/.dotagents-install.tsv"
+if PATH="$failure_bin:$PATH" INSTALL_TEST_FAIL_UNLINK="$cleanup_manifest" \
+  "$REPO_ROOT/tooling/scripts/uninstall.sh" --project "$cleanup_project" >/dev/null 2>&1; then
+  fail 'failed final project ledger cleanup reported success'
+fi
+[[ -f "$cleanup_manifest" && ! -s "$cleanup_manifest" ]] || fail 'completed project rows survived final cleanup failure'
+"$REPO_ROOT/tooling/scripts/uninstall.sh" --project "$cleanup_project" >/dev/null
+[[ ! -e "$cleanup_manifest" && "$(cat "$cleanup_project/AGENTS.md")" == 'original project rules' ]] || fail 'project cleanup retry did not preserve the restored file'
 
 echo "scenario 12: failed or interrupted forced installs restore originals before retry"
 for interruption in error TERM INT; do

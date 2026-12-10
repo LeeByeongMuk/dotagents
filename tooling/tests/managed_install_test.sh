@@ -465,15 +465,26 @@ echo 'scenario: uninstall ends the exclusions and leaves the kept files alone'
 mkdir "$TEST_ROOT/cleanup-bin"
 cat > "$TEST_ROOT/cleanup-bin/unlink" <<'WRAPPER'
 #!/usr/bin/env bash
-[[ "$1" != "$BLOCKED_EXCLUSIONS" ]] || exit 73
+[[ "$1" != "$BLOCKED_RECORD" ]] || exit 73
 exec "$REAL_UNLINK" "$@"
 WRAPPER
 chmod +x "$TEST_ROOT/cleanup-bin/unlink"
 real_unlink="$(command -v unlink)"
-if PATH="$TEST_ROOT/cleanup-bin:$PATH" REAL_UNLINK="$real_unlink" BLOCKED_EXCLUSIONS="$excluded_record" remove; then
+if PATH="$TEST_ROOT/cleanup-bin:$PATH" REAL_UNLINK="$real_unlink" BLOCKED_RECORD="$excluded_record" remove; then
   fail 'uninstall reported success after exclusion cleanup failed'
 fi
 [[ -f "$metadata" && -f "$excluded_record" && "$(cat "$manifest")" == '# dotagents-layout=managed-v1' ]] || fail 'exclusion cleanup failure lost the remaining install state'
+# Both remaining sidecar cleanup steps can fail independently.
+for blocked in "$metadata" "$manifest"; do
+  if PATH="$TEST_ROOT/cleanup-bin:$PATH" REAL_UNLINK="$real_unlink" BLOCKED_RECORD="$blocked" remove; then
+    fail "uninstall reported success after cleanup failed for $blocked"
+  fi
+  [[ -f "$manifest" && ! -e "$excluded_record" ]] || fail 'missing retry information'
+  ! install_managed || fail 'install accepted an unfinished removal'
+  ! doctor || fail 'doctor accepted an unfinished removal'
+  DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$source_repo/tooling/scripts/uninstall.sh" --global --dry-run > "$TEST_ROOT/output"
+  grep -Fq 'would finish removing installation records' "$TEST_ROOT/output" || fail 'cleanup preview omitted the pending operation'
+done
 remove
 [[ ! -e "$manifest" && ! -e "$metadata" && ! -e "$excluded_record" ]] || fail 'uninstall kept the exclusion record'
 [[ "$(cat "$home_dir/.claude/CLAUDE.md")" == 'my Claude instructions' ]] || fail 'uninstall changed an excluded entry point'

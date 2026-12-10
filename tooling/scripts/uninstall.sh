@@ -47,6 +47,29 @@ else
 fi
 
 metadata="${manifest}.meta.tsv"
+# After the last link and exclusion are settled, the ledger itself becomes
+# the completion marker. It survives until the final sidecar is gone, so a
+# retry after either unlink can finish without revisiting any user targets.
+finish_removal() {
+  if [[ -e "$metadata" || -L "$metadata" ]]; then
+    [[ -f "$metadata" && ! -L "$metadata" ]] || fail "expected a regular metadata file: $metadata"
+    unlink "$metadata"
+  fi
+  unlink "$manifest"
+  rmdir "$(dirname "$manifest")" 2>/dev/null || true
+  echo "User-owned settings seeds and shared directories were preserved; remove the hook registration manually if no longer needed."
+}
+
+if [[ "$MODE" == global && -f "$manifest" && ! -L "$manifest" ]] &&
+    printf '%s\n' "$REMOVAL_HEADER" "$target_root" | cmp -s - "$manifest"; then
+  [[ ! -e "${manifest}.excluded.tsv" && ! -L "${manifest}.excluded.tsv" ]] || fail "unexpected exclusion record during final cleanup"
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo "Dry run: would finish removing installation records in $(dirname "$manifest")."
+  else
+    finish_removal
+  fi
+  exit 0
+fi
 read_install_layout "$manifest" "$target_root" "$MODE" || fail "invalid installation metadata; restore it before removal"
 if [[ "$recorded_layout" == managed ]]; then
   read_install_exclusions "$manifest" "$target_root" >/dev/null || fail "review the exclusion record before removal"
@@ -93,40 +116,60 @@ remaining="${manifest}.remaining.$$"
 if [[ "$recorded_layout" == managed ]]; then
   printf '%s\n' "$MANAGED_LEDGER_HEADER" > "$remaining"
 fi
+# A failed restore must leave the original owned link available for retry.
+remove_link() {
+  local target="$1" source="$2" backup="$3"
+  unlink "$target" || return 1
+  if [[ "$backup" == "-" || ( ! -e "$backup" && ! -L "$backup" ) ]]; then
+    return 0
+  fi
+  if [[ -e "$target" || -L "$target" ]]; then
+    echo "Target changed during removal; preserved backup at $backup" >&2
+    return 1
+  fi
+  if mv "$backup" "$target"; then
+    echo "Restored backup: $target"
+    return 0
+  fi
+  if [[ ! -e "$target" && ! -L "$target" ]]; then
+    ln -s "$source" "$target" || echo "Could not restore the owned link at $target; original backup is at $backup" >&2
+  fi
+  return 1
+}
+
+removal_failed=0
 while IFS=$'\t' read -r target source backup; do
   [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
-  if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
-    unlink "$target"
-    if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) && ! -e "$target" && ! -L "$target" ]]; then
-      mv "$backup" "$target"
-      echo "Restored backup: $target"
+  if [[ "$removal_failed" -eq 0 ]]; then
+    if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
+      if remove_link "$target" "$source" "$backup"; then continue; fi
+      removal_failed=1
+    else
+      echo "Skipped modified or missing target: $target" >&2
     fi
-  else
-    echo "Skipped modified or missing target: $target" >&2
-    write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" >> "$remaining"
   fi
+  write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" >> "$remaining"
 done <<< "$records"
 
-if [[ -s "$remaining" ]] && { [[ "$recorded_layout" != managed ]] || grep -Fvxq -- "$MANAGED_LEDGER_HEADER" "$remaining"; }; then
-  mv "$remaining" "$manifest"
+# Publish the remaining rows even when none are left. A failed final unlink
+# can then be retried without inspecting user files that were already restored.
+mv "$remaining" "$manifest"
+if [[ -s "$manifest" ]] && { [[ "$recorded_layout" != managed ]] || grep -Fvxq -- "$MANAGED_LEDGER_HEADER" "$manifest"; }; then
+  [[ "$removal_failed" -eq 0 ]] || fail "removal stopped; remaining targets are recorded in $manifest for retry"
   echo "Some entries were preserved; see $manifest" >&2
 else
   if [[ "$recorded_layout" == managed ]]; then
-    # All links are settled. If deleting the sidecar fails, a retry must
-    # resume cleanup without treating restored user files as modified links.
-    mv "$remaining" "$manifest"
     if [[ -e "${manifest}.excluded.tsv" || -L "${manifest}.excluded.tsv" ]]; then
       unlink "${manifest}.excluded.tsv"
     fi
-    unlink "$manifest"
-    unlink "$metadata"
-    echo "User-owned settings seeds and shared directories were preserved; remove the hook registration manually if no longer needed."
+    printf '%s\n' "$REMOVAL_HEADER" "$target_root" > "$remaining"
+    mv "$remaining" "$manifest"
+    finish_removal
   else
-    unlink "$remaining"
     unlink "$manifest"
   fi
   manifest_dir="$(dirname "$manifest")"
-  if [[ "$MODE" == "global" && "$manifest_dir" == */dotagents ]]; then
+  if [[ "$recorded_layout" != managed && "$MODE" == "global" && "$manifest_dir" == */dotagents ]]; then
     rmdir "$manifest_dir" 2>/dev/null || true
   fi
 fi
