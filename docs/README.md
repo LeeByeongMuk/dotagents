@@ -39,6 +39,7 @@
 
 평가 결과는 문서에 적힌 시점과 조건의 관찰입니다. 재실행 방법은 각 [평가 도구 안내](../tooling/README.md#평가)에 있습니다.
 
+- [FSD 리팩터링 스킬 언어 비교](evals/fsd-refactor-language.md)
 - [커밋 규칙 압축 평가](evals/commit-message-rule-compression.md)
 - [제품 워크플로우 모델 행동 평가](evals/product-development-workflow-model-behavior.md)
 - [제품 워크플로우 Model Fit 평가](evals/product-development-workflow-model-fit.md)
