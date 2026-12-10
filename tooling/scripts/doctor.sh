@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Check required tools, managed links and applied global MCP servers in an
-# existing global install.
+# Check required tools, installed links, and independently applied MCP servers.
 # Diagnostics only: never replace user files or install hooks.
 set -euo pipefail
 
@@ -187,20 +186,25 @@ if [[ -n "$installed_repo" ]]; then
     echo "invalid: installed owned skill source; restore the source checkout before reinstalling" >&2
     link_issue=1
   fi
-  # Global MCP servers are applied on request, so only a machine with an apply
-  # record is diagnosed. The declaration comes from the installed checkout.
-  if python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
-    DOTAGENTS_HOME="$target_root" XDG_STATE_HOME="$state_root" DOTAGENTS_MCP_FILE="$installed_agents/registry/mcp.toml" \
-      "$SCRIPT_DIR/mcp-servers.sh" status --host claude || mcp_issue=1
-  else
-    echo "skip: global MCP servers (Python 3.11 or newer reads the declaration)"
-  fi
   echo "note: link checks do not verify host loading or execution; review and trust Codex hooks with /hooks; trust is not checked here"
 elif [[ "$link_issue" -ne 0 ]]; then
   echo "skip: host and skill links (repair the managed .agents link or source first)"
 else
   echo "skip: host entry points (dotagents is not globally installed)"
   echo "skip: Codex commit hook link (dotagents is not globally installed)"
+fi
+
+# MCP ownership is recorded independently of the global link installation.
+# With no installed source, status uses the declaration in this checkout.
+if python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+  mcp_registry="${DOTAGENTS_MCP_FILE:-}"
+  if [[ -z "$mcp_registry" && -n "$installed_repo" ]]; then
+    mcp_registry="$installed_repo/agents/registry/mcp.toml"
+  fi
+  DOTAGENTS_HOME="$target_root" XDG_STATE_HOME="$state_root" DOTAGENTS_MCP_FILE="$mcp_registry" \
+    "$SCRIPT_DIR/mcp-servers.sh" status --host claude || mcp_issue=1
+else
+  echo "skip: global MCP servers (Python 3.11 or newer reads the declaration)"
 fi
 
 if [[ "$missing" -ne 0 ]]; then

@@ -218,6 +218,16 @@ run_doctor 1
 grep -q '^conflict: global MCP server (fixture)' "$TEST_ROOT/output" || fail "changed applied MCP server was not diagnosed"
 ! grep -Fq 'do-not-print' "$TEST_ROOT/output" || fail "doctor printed a host config value"
 cmp -s "$mcp_record" "$TEST_ROOT/mcp-record-before" || fail "doctor changed the MCP apply record"
+echo "scenario: standalone MCP drift is diagnosed without a global link installation"
+standalone_state="$TEST_ROOT/standalone-state"
+mkdir -p "$standalone_state/dotagents"
+cp "$mcp_record" "$standalone_state/dotagents/mcp-servers.json"
+if DOTAGENTS_HOME="$test_home" XDG_STATE_HOME="$standalone_state" DOTAGENTS_MCP_FILE="$mcp_registry" \
+    "$REPO_ROOT/tooling/scripts/doctor.sh" > "$TEST_ROOT/output" 2>&1; then
+  fail "doctor accepted standalone MCP drift"
+fi
+grep -q '^conflict: global MCP server (fixture)' "$TEST_ROOT/output" || fail "standalone MCP conflict was not reported"
+cmp -s "$mcp_record" "$standalone_state/dotagents/mcp-servers.json" || fail "doctor changed standalone MCP ownership"
 rm "$host_config" "$mcp_record"
 cp "$TEST_ROOT/mcp-registry" "$mcp_registry"
 run_doctor 0
