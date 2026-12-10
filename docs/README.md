@@ -30,7 +30,7 @@
 
 ## 설계와 결정
 
-- [전역 설치 레이아웃과 소유권](designs/install-layouts.md): legacy·managed의 경로, 설정, 기록과 이행 계약
+- [전역 설치 레이아웃과 소유권](designs/install-layouts.md): 전역 설치 경로, 사용자 설정과 이전 설치에서의 전환
 - [제품 개발 워크플로우 설계](designs/product-development-workflow.md)
 - [선택 환경 프로필 설계와 배포 비교](designs/environment-profile.md)
 - [설계 결정 목록](decisions/README.md)

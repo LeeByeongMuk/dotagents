@@ -5,7 +5,7 @@ REMOVAL_HEADER='# dotagents-removal-complete-v1'
 # Fixed installation declarations and the bounded global managed-layout contract.
 # Format: target relative to home/project | source | kind | diagnostic label.
 fixed_install_entries() {
-  local mode="$1" layout="$2" agents="$3" repo
+  local mode="$1" agents="$2" repo
   repo="$(dirname "$agents")"
   if [[ "$mode" == project ]]; then
     printf '%s\n' ".agents|$agents|root|managed .agents link" \
@@ -14,23 +14,14 @@ fixed_install_entries() {
       "GEMINI.md|$repo/dist/gemini/GEMINI.md|host|host entry point"
     return
   fi
-  if [[ "$layout" == legacy ]]; then
-    printf '%s\n' ".agents|$agents|root|managed .agents link"
-  else
-    printf '%s\n' ".agents/rules|$agents/rules|link|shared rules link" \
-      ".agents/hooks|$agents/hooks|link|shared hooks link" \
-      ".agents/templates|$agents/templates|link|shared templates link"
-  fi
-  printf '%s\n' ".claude/CLAUDE.md|$repo/dist/claude/CLAUDE.md|host|host entry point" \
+  printf '%s\n' ".agents/rules|$agents/rules|link|shared rules link" \
+    ".agents/hooks|$agents/hooks|link|shared hooks link" \
+    ".agents/templates|$agents/templates|link|shared templates link" \
+    ".claude/CLAUDE.md|$repo/dist/claude/CLAUDE.md|host|host entry point" \
     ".codex/AGENTS.md|$repo/dist/codex/AGENTS.md|host|host entry point" \
-    ".gemini/GEMINI.md|$repo/dist/gemini/GEMINI.md|host|host entry point"
-  if [[ "$layout" == legacy ]]; then
-    printf '%s\n' ".claude/settings.json|$agents/adapters/claude/settings.json|link|Claude settings link" \
-      ".codex/hooks.json|$agents/adapters/codex/hooks.json|link|Codex commit hook link"
-  else
-    printf '%s\n' ".claude/settings.json|$agents/adapters/claude/hooks.example.json|seed|Claude required commit hook" \
-      ".codex/hooks.json|$agents/adapters/codex/hooks.json|seed|Codex required commit hook"
-  fi
+    ".gemini/GEMINI.md|$repo/dist/gemini/GEMINI.md|host|host entry point" \
+    ".claude/settings.json|$agents/adapters/claude/hooks.example.json|seed|Claude required commit hook" \
+    ".codex/hooks.json|$agents/adapters/codex/hooks.json|seed|Codex required commit hook"
 }
 
 # Reject symlinked parents before managed writes, including retirement/removal.
@@ -57,10 +48,10 @@ managed_target_parent() {
   [[ -n "$component" && "$component" != . && "$component" != .. ]]
 }
 
-# The legacy root link can change during install or when its backup is restored.
+# Project installs and previous global installs link the entire .agents root.
 # Reject any parent path that passes through it, or reaches a source checkout
 # directly. Ordinary symlinked host directories outside those roots still work.
-legacy_target_parent() {
+root_link_target_parent() {
   local root="$1" target="$2" repo="$3" previous_repo="$4" relative parent resolved_root
   [[ "$target" == "$root"/* ]] || return 1
   relative="${target#"$root"/}"
@@ -151,7 +142,7 @@ write_install_row() {
   printf '%s\t%s\t%s\n' "$target" "$source" "$backup"
 }
 
-legacy_recorded_repository() {
+root_link_repository() {
   local records="$1" root="$2" agents
   agents="$(DOTAGENTS_ROOT_LINK="$root/.agents" awk -F '\t' '$1 == ENVIRON["DOTAGENTS_ROOT_LINK"] { print $2; exit }' <<< "$records")"
   if [[ "$agents" == /*/agents ]]; then
@@ -160,12 +151,11 @@ legacy_recorded_repository() {
 }
 
 # Sidecar is data, never sourced. Old ledgers retain the unchanged three-column
-# format. Only managed installs need explicit metadata; a legacy .agents row or
-# an unrecorded legacy symlink remains supported by the calling diagnostic.
+# format for project installs and for removing previous global installations.
 read_install_layout() {
   local manifest="$1" root="$2" mode="${3:-global}" metadata line key value count=0 keys='|'
   metadata="${manifest}.meta.tsv"
-  recorded_layout=legacy
+  recorded_layout=unrecorded
   recorded_agents=''
   if [[ -f "$manifest" && "$(head -n 1 "$manifest")" == "$REMOVAL_HEADER" ]]; then
     echo "error: final removal cleanup pending in $manifest; rerun uninstall.sh --global for the recorded home" >&2
@@ -179,6 +169,13 @@ read_install_layout() {
     if [[ "$mode" == global && ( -e "${manifest}.excluded.tsv" || -L "${manifest}.excluded.tsv" ) ]]; then
       echo "error: exclusion record without a managed installation: ${manifest}.excluded.tsv; restore its ledger and metadata or move the stale record aside" >&2
       return 1
+    fi
+    if [[ -f "$manifest" ]]; then
+      if [[ "$mode" == project ]]; then
+        recorded_layout=project
+      else
+        recorded_layout=legacy
+      fi
     fi
     return 0
   fi

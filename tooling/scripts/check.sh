@@ -49,7 +49,7 @@ required=(
   agents/integrations/README.md
   agents/integrations/skills/modern-web-guidance/README.md
   agents/integrations/skills/modern-web-guidance/run.sh
-  agents/adapters/claude/CLAUDE.md agents/adapters/claude/settings.json agents/adapters/codex/AGENTS.md
+  agents/adapters/claude/CLAUDE.md agents/adapters/codex/AGENTS.md
   agents/adapters/codex/hooks.json
   agents/adapters/gemini/GEMINI.md agents/registry/README.md
   agents/registry/skills.toml agents/registry/mcp.toml agents/registry/hooks.toml

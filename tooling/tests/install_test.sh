@@ -16,9 +16,10 @@ mkdir -p "$home_dir"
 
 echo "scenario 1: clean global install"
 DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$REPO_ROOT/tooling/scripts/install.sh" --global >/dev/null
-assert_link "$home_dir/.agents"
+assert_link "$home_dir/.agents/rules"
+[[ -d "$home_dir/.agents" && ! -L "$home_dir/.agents" ]] || fail "global .agents must be a directory"
 assert_link "$home_dir/.claude/CLAUDE.md"
-assert_link "$home_dir/.claude/settings.json"
+[[ -f "$home_dir/.claude/settings.json" && ! -L "$home_dir/.claude/settings.json" ]] || fail "expected a user-owned .claude/settings.json"
 assert_link "$home_dir/.claude/skills/product-development-workflow"
 assert_link "$home_dir/.claude/skills/fsd-refactor"
 assert_link "$home_dir/.agents/skills/fsd-refactor"
@@ -30,7 +31,7 @@ assert_link "$home_dir/.agents/skills/repo-activity-review"
 [[ -f "$home_dir/.claude/skills/repo-activity-review/references/recurring.md" ]] || fail "global Claude install does not expose activity recurring guidance"
 [[ -f "$home_dir/.agents/skills/repo-activity-review/references/recurring.md" ]] || fail "global shared discovery does not expose activity recurring guidance"
 assert_link "$home_dir/.codex/AGENTS.md"
-assert_link "$home_dir/.codex/hooks.json"
+[[ -f "$home_dir/.codex/hooks.json" && ! -L "$home_dir/.codex/hooks.json" ]] || fail "expected a user-owned .codex/hooks.json"
 assert_link "$home_dir/.gemini/GEMINI.md"
 assert_link "$home_dir/.agents/skills/product-development-workflow"
 [[ -f "$home_dir/.claude/skills/product-development-workflow/references/claude-code.md" ]] || fail "Claude install does not expose Claude verification guidance"
@@ -38,7 +39,7 @@ assert_link "$home_dir/.agents/skills/product-development-workflow"
 [[ -f "$home_dir/.agents/skills/product-development-workflow/references/brief-template.md" ]] || fail "installed workflow does not expose the conditional Brief template"
 [[ ! -e "$home_dir/.agents/skills/product-development-workflow/references/model-verification.md" ]] || fail "installed workflow still exposes the removed combined host guidance"
 [[ "$(readlink "$home_dir/.claude/CLAUDE.md")" == "$REPO_ROOT/dist/claude/CLAUDE.md" ]] || fail "Claude adapter source was not updated"
-[[ "$(readlink "$home_dir/.claude/settings.json")" == "$REPO_ROOT/agents/adapters/claude/settings.json" ]] || fail "Claude settings source was not updated"
+cmp "$home_dir/.claude/settings.json" "$REPO_ROOT/agents/adapters/claude/hooks.example.json" || fail "unexpected Claude settings seed"
 jq -e '.hooks.PreToolUse' "$home_dir/.claude/settings.json" >/dev/null || fail "installed Claude settings do not register the commit hook"
 jq -e '.hooks.PreToolUse' "$home_dir/.codex/hooks.json" >/dev/null || fail "installed Codex hooks do not register the commit hook"
 [[ "$(readlink "$home_dir/.codex/AGENTS.md")" == "$REPO_ROOT/dist/codex/AGENTS.md" ]] || fail "Codex adapter source was not updated"
@@ -71,7 +72,7 @@ moved_repo="$TEST_ROOT/moved-dotagents"
 cp -R "$REPO_ROOT" "$moved_repo"
 moved_repo="$(cd "$moved_repo" && pwd -P)"
 DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$moved_repo/tooling/scripts/install.sh" --global >/dev/null
-[[ "$(readlink "$home_dir/.agents")" == "$moved_repo/agents" ]] || fail "moved source was not applied"
+[[ "$(readlink "$home_dir/.agents/rules")" == "$moved_repo/agents/rules" ]] || fail "moved source was not applied"
 
 assert_link "$home_dir/.claude/skills/fsd-refactor"
 assert_link "$home_dir/.agents/skills/fsd-refactor"
@@ -93,12 +94,16 @@ grep -q 'user replacement' "$modified_home/.gemini/GEMINI.md" || fail "user-repl
 [[ ! -e "$modified_home/.claude/skills/repo-activity-review" && ! -L "$modified_home/.claude/skills/repo-activity-review" ]] || fail "activity skill link was not removed"
 [[ ! -e "$modified_home/.agents/skills/repo-activity-review" ]] || fail "activity shared discovery survived global removal"
 
-echo "scenario 6: make install backs up conflicts and uninstall restores them"
+echo "scenario 6: make install preserves conflicting user instructions, explicit force backs them up"
 backup_home="$TEST_ROOT/backup-home"
 backup_state="$TEST_ROOT/backup-state"
 mkdir -p "$backup_home/.codex"
 printf '%s\n' 'preserve me' > "$backup_home/.codex/AGENTS.md"
-DOTAGENTS_HOME="$backup_home" XDG_STATE_HOME="$backup_state" make -C "$REPO_ROOT" install >/dev/null
+if DOTAGENTS_HOME="$backup_home" XDG_STATE_HOME="$backup_state" make -C "$REPO_ROOT" install >/dev/null 2>&1; then
+  fail "make install replaced conflicting instructions without --force"
+fi
+grep -Fxq 'preserve me' "$backup_home/.codex/AGENTS.md" || fail "make install changed the user file"
+DOTAGENTS_HOME="$backup_home" XDG_STATE_HOME="$backup_state" "$REPO_ROOT/tooling/scripts/install.sh" --global --force >/dev/null
 assert_link "$backup_home/.codex/AGENTS.md"
 DOTAGENTS_HOME="$backup_home" XDG_STATE_HOME="$backup_state" "$REPO_ROOT/tooling/scripts/uninstall.sh" --global >/dev/null
 [[ -f "$backup_home/.codex/AGENTS.md" ]] || fail "backup was not restored"
@@ -144,18 +149,7 @@ assert_link "$project_dir/.agents/skills/fsd-refactor"
 "$moved_repo/tooling/scripts/uninstall.sh" --project "$project_dir" >/dev/null
 [[ ! -e "$project_dir/.claude/skills/fsd-refactor" && ! -L "$project_dir/.claude/skills/fsd-refactor" ]] || fail "project FSD link was not removed"
 
-echo "scenario 8: reinstall repairs legacy internal adapter paths"
-legacy_home="$TEST_ROOT/legacy-home"
-legacy_state="$TEST_ROOT/legacy-state"
-legacy_target="$legacy_home/.codex/AGENTS.md"
-legacy_source="$REPO_ROOT/codex/AGENTS.md"
-mkdir -p "$(dirname "$legacy_target")" "$legacy_state/dotagents"
-ln -s "$legacy_source" "$legacy_target"
-printf '%s\t%s\t-\n' "$legacy_target" "$legacy_source" > "$legacy_state/dotagents/install.tsv"
-DOTAGENTS_HOME="$legacy_home" XDG_STATE_HOME="$legacy_state" "$REPO_ROOT/tooling/scripts/install.sh" --global >/dev/null
-[[ "$(readlink "$legacy_target")" == "$REPO_ROOT/dist/codex/AGENTS.md" ]] || fail "legacy adapter link was not repaired"
-
-echo "scenario 9: parent path hazards fail before making partial changes"
+echo "scenario 8: parent path hazards fail before making partial changes"
 unsafe_global="$TEST_ROOT/unsafe-global"
 unsafe_global_state="$TEST_ROOT/unsafe-global-state"
 mkdir -p "$unsafe_global/.claude"
@@ -176,46 +170,30 @@ fi
 [[ ! -e "$unsafe_project/.agents" ]] || fail "unsafe project install made partial changes"
 [[ ! -e "$outside_parent/skills/product-development-workflow" ]] || fail "project install escaped through .claude"
 
-echo "scenario 9b: legacy global operations reject parents routed through .agents"
+echo "scenario 9: previous global installations can be safely removed"
 aliased_home="$TEST_ROOT/aliased-home"
 aliased_state="$TEST_ROOT/aliased-state"
 aliased_manifest="$aliased_state/dotagents/install.tsv"
-mkdir -p "$aliased_home/.agents/skills" "$aliased_home/.claude"
-ln -s ../skills-alias "$aliased_home/.claude/skills"
-ln -s .agents/skills "$aliased_home/skills-alias"
-aliased_install() { DOTAGENTS_HOME="$aliased_home" XDG_STATE_HOME="$aliased_state" "$moved_repo/tooling/scripts/install.sh" --global "$@"; }
-aliased_uninstall() { DOTAGENTS_HOME="$aliased_home" XDG_STATE_HOME="$aliased_state" "$moved_repo/tooling/scripts/uninstall.sh" --global "$@"; }
-source_skill="$moved_repo/agents/skills/fsd-refactor"
-original_source="$(readlink "$source_skill")"
-for arguments in --dry-run --force; do
-  ! aliased_install "$arguments" > "$TEST_ROOT/alias-output" 2>&1 || fail 'legacy install accepted a parent through the future .agents link'
-  grep -Fq 'unsafe legacy install target' "$TEST_ROOT/alias-output" || fail 'legacy install did not diagnose the unsafe parent'
-done
-[[ -d "$aliased_home/.agents" && ! -L "$aliased_home/.agents" && ! -e "$aliased_manifest" ]] || fail 'unsafe install changed target root or ledger'
-[[ "$(readlink "$source_skill")" == "$original_source" ]] || fail 'unsafe install replaced a source link'
-
-# A symlinked skills parent to an independent directory remains supported.
-unlink "$aliased_home/skills-alias"
-mkdir "$TEST_ROOT/independent-skills"
-ln -s "$TEST_ROOT/independent-skills" "$aliased_home/skills-alias"
-aliased_install --force >/dev/null
-aliased_install >/dev/null
-assert_link "$TEST_ROOT/independent-skills/fsd-refactor"
-cp "$aliased_manifest" "$TEST_ROOT/aliased-manifest-before"
-unlink "$aliased_home/skills-alias"
-ln -s .agents/skills "$aliased_home/skills-alias"
-! aliased_install --force >/dev/null 2>&1 || fail 'legacy reinstall accepted a parent through the live .agents link'
-! aliased_uninstall --dry-run >/dev/null 2>&1 || fail 'legacy uninstall preview accepted a parent through .agents'
-! aliased_uninstall >/dev/null 2>&1 || fail 'legacy uninstall accepted a parent through .agents'
-cmp -s "$aliased_manifest" "$TEST_ROOT/aliased-manifest-before" || fail 'unsafe operations changed the legacy ledger'
+mkdir -p "$aliased_home/.claude" "$aliased_state/dotagents" "$aliased_home/.agents.backup"
+ln -s "$moved_repo/agents" "$aliased_home/.agents"
+ln -s ../.agents/skills "$aliased_home/.claude/skills"
+printf '%s\t%s\t%s\n' "$aliased_home/.agents" "$moved_repo/agents" "$aliased_home/.agents.backup" > "$aliased_manifest"
+skill="$aliased_home/.claude/skills/fsd-refactor"
+source_skill="$moved_repo/agents/skills/owned/fsd-refactor"
+printf '%s\t%s\t-\n' "$skill" "$source_skill" >> "$aliased_manifest"
+aliased_uninstall() {
+  DOTAGENTS_HOME="$aliased_home" XDG_STATE_HOME="$aliased_state" "$moved_repo/tooling/scripts/uninstall.sh" --global "$@"
+}
+! aliased_uninstall --dry-run >/dev/null 2>&1 || fail 'uninstall preview accepted a parent through .agents'
+! aliased_uninstall >/dev/null 2>&1 || fail 'uninstall accepted a parent through .agents'
 assert_link "$aliased_home/.agents"
-assert_link "$aliased_home/.codex/AGENTS.md"
-[[ "$(readlink "$source_skill")" == "$original_source" ]] || fail 'unsafe operations changed the source link'
-unlink "$aliased_home/skills-alias"
-ln -s "$TEST_ROOT/independent-skills" "$aliased_home/skills-alias"
+[[ -L "$moved_repo/agents/skills/fsd-refactor" ]] || fail 'uninstall traversed the source link'
+unlink "$aliased_home/.claude/skills"
+mkdir "$aliased_home/.claude/skills"
+ln -s "$source_skill" "$skill"
 aliased_uninstall >/dev/null
-[[ -d "$aliased_home/.agents/skills" && ! -L "$aliased_home/.agents" ]] || fail 'uninstall did not restore the original .agents directory'
-[[ ! -L "$TEST_ROOT/independent-skills/fsd-refactor" ]] || fail 'uninstall left a skill under the independent symlinked parent'
+[[ -d "$aliased_home/.agents" && ! -L "$aliased_home/.agents" ]] || fail 'uninstall did not restore the original .agents directory'
+[[ ! -L "$skill" && ! -f "$aliased_manifest" ]] || fail 'previous installation was only partially removed'
 
 echo "scenario 10: a global install into the real home runs only from main in the primary checkout"
 guard_repo="$TEST_ROOT/guard-repo"
@@ -243,7 +221,7 @@ fi
 grep -q 'linked worktree' <<< "$guard_output" || fail "worktree refusal did not name the cause"
 [[ ! -e "$guard_home/.agents" ]] || fail "worktree install created links"
 guard_install "$guard_repo" >/dev/null || fail "global install from main was refused"
-assert_link "$guard_home/.agents"
+assert_link "$guard_home/.agents/rules"
 
 echo "scenario 11: entries dropped from the install list are removed on reinstall"
 retired_home="$TEST_ROOT/retired-home"
@@ -260,7 +238,7 @@ DOTAGENTS_HOME="$retired_home" XDG_STATE_HOME="$retired_state" "$REPO_ROOT/tooli
 [[ ! -e "$retired_home/.local/bin/dotagents-retired" && ! -L "$retired_home/.local/bin/dotagents-retired" ]] || fail "retired link was not removed"
 grep -q 'original config' "$retired_home/.config/tool" || fail "retired entry backup was not restored"
 ! grep -Fq 'dotagents-retired' "$retired_manifest" || fail "retired entry stayed in the manifest"
-assert_link "$retired_home/.agents"
+assert_link "$retired_home/.agents/rules"
 
 failure_bin="$TEST_ROOT/failure-bin"
 mkdir -p "$failure_bin"

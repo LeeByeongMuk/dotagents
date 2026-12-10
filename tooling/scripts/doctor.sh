@@ -53,34 +53,15 @@ elif [[ "$recorded_layout" == managed ]]; then
     echo "missing: dotagents source rules ($installed_agents/rules/git.md); restore the recorded source checkout" >&2
     link_issue=1
   fi
-else
-  recorded_agents=""
-  if [[ -f "$manifest" ]]; then
-    recorded_agents="$(awk -F '\t' -v target="$agents_target" '$1 == target { print $2; exit }' "$manifest")"
-  fi
-  installed_repo=""
-  if [[ -z "$recorded_agents" && -f "$manifest" ]] && DOTAGENTS_TARGET_ROOT="$target_root" awk -F '\t' 'index($1, ENVIRON["DOTAGENTS_TARGET_ROOT"] "/") == 1 { found=1 } END { exit !found }' "$manifest"; then
-    echo "incomplete: install records remain in $manifest; resolve the preserved targets before switching layouts" >&2
-    link_issue=1
-  elif [[ -n "$recorded_agents" ]] && ! [[ -L "$agents_target" && "$agents_target" -ef "$recorded_agents" ]]; then
-    if [[ -L "$agents_target" && ! -e "$agents_target" ]]; then
-      echo "broken: managed .agents link ($agents_target); review the global install dry-run, then reinstall from the primary checkout" >&2
-    elif [[ ! -e "$agents_target" && ! -L "$agents_target" ]]; then
-      echo "missing: managed .agents link ($agents_target); review the global install dry-run, then reinstall from the primary checkout" >&2
-    else
-      echo "conflict: managed .agents link ($agents_target) does not link $recorded_agents; review the existing path before changing it" >&2
-    fi
-    # Only the record says an install exists here, so name it: after a partial
-    # uninstall the leftover row is the whole reason for this error.
-    echo "note: this install is recorded in $manifest" >&2
-    link_issue=1
-  elif [[ -L "$agents_target" && -f "$agents_target/rules/git.md" ]]; then
-    installed_agents="$(cd "$target_root/.agents" && pwd -P)"
-    installed_repo="$(dirname "$installed_agents")"
-  elif [[ -n "$recorded_agents" ]]; then
-    echo "missing: dotagents source rules ($agents_target/rules/git.md); restore the source checkout before reinstalling" >&2
-    link_issue=1
-  fi
+elif [[ "$recorded_layout" == legacy ]]; then
+  echo "legacy: previous global installation recorded in $manifest; review uninstall.sh --dry-run --global before reinstalling" >&2
+  link_issue=1
+elif [[ -L "$agents_target" && ! -e "$agents_target" ]]; then
+  echo "broken: unrecorded .agents link ($agents_target) blocks managed installation. Inspect its destination and backups before replacing it with a real directory." >&2
+  link_issue=1
+elif [[ -L "$agents_target" && -f "$agents_target/rules/git.md" && -f "$agents_target/adapters/codex/AGENTS.md" ]]; then
+  echo "legacy: unrecorded .agents link ($agents_target); inspect the old links and backups before reinstalling" >&2
+  link_issue=1
 fi
 
 # A target the user excluded from a managed install is theirs by choice.
@@ -109,16 +90,15 @@ check_link() {
 }
 
 if [[ -n "$installed_repo" ]]; then
-  fixed="$(fixed_install_entries global "$recorded_layout" "$installed_agents")"
+  fixed="$(fixed_install_entries global "$installed_agents")"
   while IFS='|' read -r relative source kind label; do
     target="$target_root/$relative"
-    [[ "$kind" != root ]] || continue # legacy root already diagnosed above
     # Only what the installer lets a machine exclude is skipped here.
     if [[ "$kind" == host ]] && is_excluded "$target"; then
       echo "excluded: $label ($target); left out of this install by choice"
       continue
     fi
-    if [[ "$recorded_layout" == managed ]] && ! managed_target_parent "$target_root" "$target"; then
+    if ! managed_target_parent "$target_root" "$target"; then
       link_issue=1
       continue
     fi
@@ -164,19 +144,17 @@ if [[ -n "$installed_repo" ]]; then
     while IFS= read -r skill; do
       if is_excluded "$target_root/.claude/skills/$skill"; then
         echo "excluded: Claude skill link ($skill); left out of this install by choice"
-      elif [[ "$recorded_layout" != managed ]] || managed_target_parent "$target_root" "$target_root/.claude/skills/$skill"; then
+      elif managed_target_parent "$target_root" "$target_root/.claude/skills/$skill"; then
         check_link "$target_root/.claude/skills/$skill" "$installed_agents/skills/owned/$skill" "Claude skill link ($skill)"
       else
         link_issue=1
       fi
-      if [[ "$recorded_layout" == managed ]]; then
-        if is_excluded "$target_root/.agents/skills/$skill"; then
-          echo "excluded: shared skill link ($skill); left out of this install by choice"
-        elif managed_target_parent "$target_root" "$target_root/.agents/skills/$skill"; then
-          check_link "$target_root/.agents/skills/$skill" "$installed_agents/skills/owned/$skill" "shared skill link ($skill)"
-        else
-          link_issue=1
-        fi
+      if is_excluded "$target_root/.agents/skills/$skill"; then
+        echo "excluded: shared skill link ($skill); left out of this install by choice"
+      elif managed_target_parent "$target_root" "$target_root/.agents/skills/$skill"; then
+        check_link "$target_root/.agents/skills/$skill" "$installed_agents/skills/owned/$skill" "shared skill link ($skill)"
+      else
+        link_issue=1
       fi
       # The alias is a tracked link inside the source checkout; the installer
       # does not create it, so a reinstall cannot bring it back.
@@ -188,10 +166,10 @@ if [[ -n "$installed_repo" ]]; then
   fi
   echo "note: link checks do not verify host loading or execution; review and trust Codex hooks with /hooks; trust is not checked here"
 elif [[ "$link_issue" -ne 0 ]]; then
-  echo "skip: host and skill links (repair the managed .agents link or source first)"
+  echo "skip: host and skill links (review the reported installation record or source first)"
 else
   echo "skip: host entry points (dotagents is not globally installed)"
-  echo "skip: Codex commit hook link (dotagents is not globally installed)"
+  echo "skip: Codex commit hook registration (dotagents is not globally installed)"
 fi
 
 # MCP ownership is recorded independently of the global link installation.

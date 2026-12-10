@@ -12,7 +12,7 @@
 | [commit-msg](commit-message/commit-msg) | Git이 전달한 최종 메시지 파일 검사 | 프로젝트 Git 훅에 선택적으로 연결 |
 | [check.sh](commit-message/check.sh) | 두 진입점의 공용 검사기. 파일 또는 표준 입력 검사 | `check.sh <메시지 파일>`로 단독 사용 가능 |
 
-legacy 전역 설치는 Claude `settings.json`과 Codex `hooks.json`을 링크합니다. managed는 기존 일반 설정을 보존하고 파일이 없을 때만 최소 훅 설정을 만듭니다. 기존 설정에 등록이 빠졌으면 doctor 안내에 따라 수동 통합합니다. [설정 소유권과 등록 계약](../../docs/designs/install-layouts.md#사용자-설정과-hook-등록)
+전역 설치는 기존 Claude `settings.json`과 Codex `hooks.json`을 보존하고 파일이 없을 때만 최소 훅 설정을 만듭니다. 기존 설정에 등록이 빠졌으면 doctor 안내에 따라 수동 통합합니다. [설정 소유권과 등록 계약](../../docs/designs/install-layouts.md#사용자-설정과-hook-등록)
 
 Codex는 새 훅이나 바뀐 훅을 `/hooks`에서 검토하고 신뢰해야 실행합니다. Gemini에는 도구 실행 전 훅을 연결하지 않습니다. Gemini나 사람의 커밋도 검사하려면 프로젝트가 사용하는 `commit-msg` 훅에 래퍼를 연결합니다. 기존 훅과 `core.hooksPath`를 먼저 확인합니다.
 

@@ -14,13 +14,10 @@ target_root="${DOTAGENTS_HOME:-$HOME}"
 agents_target="$target_root/.agents"
 manifest="${XDG_STATE_HOME:-$target_root/.local/state}/dotagents/install.tsv"
 read_install_layout "$manifest" "$target_root" || fail 'restore the global installation ledger and metadata before promoting'
-if [[ "$recorded_layout" == managed ]]; then
-  [[ "$recorded_agents" -ef "$repo/agents" ]] || fail 'managed installation records a different dotagents checkout'
-  managed_target_parent "$target_root" "$agents_target/rules" || fail 'managed installation has an unsafe shared rules parent'
-  [[ -L "$agents_target/rules" && "$agents_target/rules" -ef "$repo/agents/rules" ]] || fail 'restore the managed shared rules link before promoting'
-else
-  [[ -L "$agents_target" && "$agents_target" -ef "$repo/agents" ]] || fail 'expected the legacy .agents link to this skill checkout or a managed installation record'
-fi
+[[ "$recorded_layout" == managed ]] || fail 'expected a managed global installation record'
+[[ "$recorded_agents" -ef "$repo/agents" ]] || fail 'managed installation records a different dotagents checkout'
+managed_target_parent "$target_root" "$agents_target/rules" || fail 'managed installation has an unsafe shared rules parent'
+[[ -L "$agents_target/rules" && "$agents_target/rules" -ef "$repo/agents/rules" ]] || fail 'restore the managed shared rules link before promoting'
 
 git_dir="$(git -C "$repo" rev-parse --absolute-git-dir)"
 common_dir="$(cd "$repo" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"

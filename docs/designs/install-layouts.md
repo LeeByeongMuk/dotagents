@@ -2,32 +2,31 @@
 
 [설치 사용 안내](../install.md) · [문서 목록](../README.md)
 
-전역 설치의 기본값은 `legacy`이며 `--layout managed`가 공유 스킬 디렉터리와 사용자 설정의 소유권을 분리하는 선택입니다. 프로젝트 설치는 기존 legacy 링크 방식을 유지하며 managed 옵션을 받지 않습니다. owned 스킬 선택·추가·제거 절차는 [스킬 안내](../../agents/skills/README.md)가 소유합니다.
+전역 설치는 managed 방식으로 사용자 설정과 공유 스킬 디렉터리를 보존합니다. 프로젝트 링크 설치의 `.agents`는 저장소의 `agents/`를 가리킵니다. [owned 스킬 추가·제거](../../agents/skills/README.md)
 
-| 대상 | legacy 기본값 | managed 선택 |
-|---|---|---|
-| `~/.agents` | checkout의 `agents/` 전체 링크 | 기존 내용을 보존하는 실제 디렉터리 |
-| `~/.agents/skills` | 원본 checkout 안의 디렉터리 | 실제 공유 디렉터리, owned 스킬별 링크만 관리 |
-| `~/.agents/rules`, `hooks`, `templates` | 전체 링크를 통해 접근 | 각각 원본 디렉터리를 가리키는 관리 링크 |
-| Claude 스킬 | owned 스킬별 링크 | owned 스킬별 링크 |
-| 호스트 지침 | `dist/`의 생성된 진입점 링크 | 같은 생성된 진입점 링크 |
-| Claude `settings.json`, Codex `hooks.json` | 추적된 설정 파일 링크 | 없을 때만 최소 hook JSON을 일반 파일로 복사 |
-| 설치 기록 | 기존 3열 `install.tsv` | managed 표식 + 같은 3열 링크 행 + metadata sidecar + 선택한 제외 기록 |
+| 전역 경로 | 설치 방식 |
+| --- | --- |
+| `~/.agents`, `~/.agents/skills` | 기존 항목을 보존하는 실제 디렉터리 |
+| `~/.agents/rules`, `hooks`, `templates` | 각 원본 디렉터리를 가리키는 링크 |
+| 공유 스킬, Claude 스킬 | owned 스킬별 링크 |
+| 호스트 지침 | `dist/`에 생성한 파일로 연결 |
+| Claude `settings.json`, Codex `hooks.json` | 일반 파일을 보존하고, 없을 때만 최소 훅 설정 생성 |
+| 설치 기록 | managed 표식과 3열 링크 행, metadata 파일, 기기별 제외 기록 |
 
 고정 항목의 경로·원본·종류·진단 라벨은 `tooling/scripts/lib/install-layout.sh`의 `fixed_install_entries`가 정의하고 설치기와 doctor가 함께 사용합니다. 스킬 집합은 별도의 공용 owned 디렉터리 열거를 사용합니다. registry는 설치 정책이 아닙니다.
 
 ## 선택과 충돌
 
 ```sh
-./tooling/scripts/install.sh --dry-run --global --layout managed
-./tooling/scripts/install.sh --global --layout managed
+make install-dry
+make install
 ```
 
-재설치·원본 checkout 이동 후 갱신에도 `--layout managed`를 명시합니다. 기존 링크의 소유권은 설치 기록으로 확인합니다. 설치하려는 원본을 이미 가리키더라도 기록이 없는 링크는 충돌입니다. `--force` 없이 충돌하면 변경 전에 중단합니다. `--force`로 교체한 항목은 백업하고, 제거 시 기록된 백업을 복원합니다. `~/.agents`와 `~/.agents/skills` 자체는 교체 대상이 아니므로 다른 도구의 스킬·메모·폴더를 옮기거나 삭제하지 않습니다. 스킬 이름이 실제 관리 대상과 같다면 충돌로 취급합니다.
+기존 링크의 소유권은 설치 기록으로 확인합니다. 설치하려는 원본을 이미 가리키더라도 기록이 없는 링크는 충돌입니다. `--force` 없이 충돌하면 변경 전에 중단합니다. `--force`로 교체한 항목은 백업하고, 제거 시 기록된 백업을 복원합니다. `~/.agents`와 `~/.agents/skills` 자체는 교체 대상이 아니므로 다른 도구의 스킬·메모·폴더를 옮기거나 삭제하지 않습니다. 스킬 이름이 실제 관리 대상과 같다면 충돌로 취급합니다.
 
 managed 모드에서는 대상의 부모가 심볼릭 링크이면 설치·retired 처리·제거 전에 중단합니다. `--force`로 우회할 수 없습니다. 특히 legacy `~/.agents` 링크를 따라 원본 checkout에 스킬 링크나 설정을 쓰는 전환은 허용하지 않습니다. 설정 경로가 심볼릭 링크여도 managed 설치를 거부하며, 사용자가 원본과 소유권을 검토해 일반 파일로 바꾼 뒤 다시 실행해야 합니다.
 
-legacy 설치·제거에서 대상의 부모가 `.agents`를 경유하거나 dotagents 원본 checkout으로 연결되면 작업 전에 중단합니다. 예를 들어 `.claude/skills`가 `.agents/skills`의 별칭이면 별도 디렉터리로 정리한 뒤 다시 실행합니다.
+과거 legacy 설치를 제거할 때 대상의 부모가 `.agents`를 경유하거나 dotagents 원본 checkout으로 연결되면 작업 전에 중단합니다. 예를 들어 `.claude/skills`가 `.agents/skills`의 별칭이면 별도 디렉터리로 정리한 뒤 다시 실행합니다.
 
 ### 기기별 제외
 
@@ -37,7 +36,7 @@ managed 전역 설치는 `--exclude <경로>`로 지정한 대상을 설치 목�
 - 제외한 대상은 충돌 검사, 백업, 링크 생성의 대상이 아니고 ledger에도 넣지 않습니다. 그 경로에 있는 것은 사용자 소유입니다.
 - ledger에 기록된 링크를 제외하면 설치 목록에서 빠진 항목과 같은 절차로 링크를 제거하고 기록된 백업을 복원합니다. 설치 뒤 사용자가 바꾼 대상을 제외하면 그대로 두고 ledger 행을 지우며, 백업이 남아 있으면 그 경로를 출력합니다.
 - 적용되는 제외는 기록된 제외에 `--exclude`를 더하고 `--include`를 뺀 집합입니다. 현재 원본이 더 이상 설치하지 않는 경로는 기록에서 뺍니다.
-- 제외할 수 없는 경로, 제외되지 않은 경로의 `--include`, 같은 경로의 동시 지정은 변경 전에 거부합니다. legacy 전역 설치와 프로젝트 설치는 두 옵션을 받지 않습니다.
+- 제외할 수 없는 경로, 제외되지 않은 경로의 `--include`, 같은 경로의 동시 지정은 변경 전에 거부합니다. 프로젝트 설치에 이 두 옵션을 지정하면 중단합니다.
 
 rules·hooks·templates와 각 owned 스킬은 계속 원본 checkout을 가리키는 라이브 링크입니다. 그 안을 직접 편집하면 원본이 바뀝니다. 이 모드는 공유 `skills` 디렉터리에 다른 도구가 스킬을 추가하는 일을 원본 checkout 쓰기와 분리하며, 원본 전체를 읽기 전용 배포본으로 만들지는 않습니다.
 
@@ -64,7 +63,7 @@ doctor의 등록 검사는 호스트 로딩·실행 성공이나 Codex hook 신�
 
 ## 기록과 진단
 
-전역 ledger는 `${XDG_STATE_HOME:-$HOME/.local/state}/dotagents/install.tsv`입니다. managed ledger의 첫 줄은 `# dotagents-layout=managed-v1`이며 나머지 링크 행은 기존과 같은 `대상<TAB>원본<TAB>백업` 3열입니다. seed와 공유 부모 디렉터리는 링크 행에 넣지 않습니다. legacy ledger에는 이 표식을 추가하지 않습니다.
+전역 ledger는 `${XDG_STATE_HOME:-$HOME/.local/state}/dotagents/install.tsv`입니다. managed ledger의 첫 줄은 `# dotagents-layout=managed-v1`이며 나머지 링크 행은 기존과 같은 `대상<TAB>원본<TAB>백업` 3열입니다. seed와 공유 부모 디렉터리는 링크 행에 넣지 않습니다. 과거 legacy ledger에는 이 표식이 없습니다.
 
 managed sidecar는 `install.tsv.meta.tsv`이며 다음 네 필드만 허용합니다. 값은 실제 절대 경로로 기록합니다.
 
@@ -79,25 +78,23 @@ target_root<TAB><설치 홈의 절대 경로>
 
 제외 기록은 `install.tsv.excluded.tsv`이며 제외한 대상의 절대 경로를 한 줄에 하나씩 담습니다. 제외가 없으면 파일도 없습니다. ledger·metadata와 같은 transaction에서 저장하고 일반 오류·INT·TERM이면 이전 기록을 함께 복원합니다. 설치·제거·doctor는 빈 파일, 일반 파일이 아닌 기록, 중복 경로, ledger와 겹치는 경로를 거부합니다. target root 밖의 경로나 탭·`|`·`.`·`..` 요소가 든 줄도 오류입니다. managed 설치 기록 없이 제외 기록만 남았을 때는 이전 소유권을 확인해야 새로 설치할 수 있습니다. doctor는 제외한 호스트 지침과 스킬 링크를 `excluded:`로 표시합니다.
 
-doctor는 managed metadata에 기록된 원본을 검사합니다. 명령을 실행한 checkout이나 임의의 실제 `~/.agents` 디렉터리에서 소유권을 추정하지 않습니다. ledger와 metadata 중 하나만 사라졌으면 설치·제거·진단이 실패하며 먼저 기록을 복구해야 합니다. 부분 제거로 수정된 대상만 ledger에 남아 있어도 managed 표식과 metadata를 보존합니다. 둘 다 지운 상태의 소유권을 복구하는 탐색기는 제공하지 않습니다.
+doctor는 managed metadata에 기록된 원본을 검사합니다. 명령을 실행한 checkout이나 임의의 실제 `~/.agents` 디렉터리에서 소유권을 추정하지 않습니다. 설치 중인 상태에서 ledger와 metadata 중 하나만 사라졌으면 기록을 복구해야 합니다. 부분 제거로 수정된 대상만 ledger에 남아 있어도 managed 표식과 metadata를 보존합니다. 둘 다 지운 상태의 소유권을 복구하는 탐색기는 제공하지 않습니다.
 
-legacy는 sidecar 없이 기존 `.agents` ledger 행을 계속 사용합니다. ledger 없는 과거 설치는 `.agents`가 심볼릭 링크이며 원본의 `rules/git.md`가 있을 때 기존 방식으로 인식합니다. 단순히 같은 파일이 들어 있는 실제 공유 디렉터리는 설치로 간주하지 않습니다. 부분 제거로 현재 홈의 다른 항목만 ledger에 남으면 doctor는 남은 기록 경로를 표시하고 실패합니다.
-
-전역에 설치된 `dotagents-promote`는 legacy `.agents` 링크 또는 managed ledger·metadata와 실제 rules 링크를 검증해 스킬을 제공하는 원본을 확인합니다. 승격 worktree는 이 원본이 `main`에 있는 주 체크아웃일 때 생성할 수 있습니다. [dotagents-promote 스킬](../../agents/skills/owned/dotagents-promote/SKILL.md)
+과거 legacy 설치의 3열 ledger는 제거와 백업 복원에 사용합니다. 전역에 설치된 `dotagents-promote`는 managed ledger·metadata와 실제 rules 링크를 검증해 스킬을 제공하는 원본을 확인합니다. 승격 worktree는 이 원본이 `main`에 있는 주 체크아웃일 때 생성할 수 있습니다. [dotagents-promote 스킬](../../agents/skills/owned/dotagents-promote/SKILL.md)
 
 ## 이행과 제거
 
-layout 간 자동 변환은 제공하지 않습니다. 기존 설치의 dry-run과 사용자 변경·백업을 먼저 검토하고 명시적으로 제거한 뒤 새 layout으로 설치합니다.
+과거 legacy 설치가 있으면 다음 순서로 전환합니다. 저장소 갱신으로 기존 Claude 설정 링크가 끊어진 경우에도 제거기는 기록된 링크 목적지를 확인해 이전 백업을 복원합니다. 제거 미리보기에서 기록된 경로를 확인하고 사용자 변경과 백업을 검토합니다. 기록이 없는 과거 링크는 원본을 확인한 뒤 직접 정리해야 합니다.
 
 ```sh
 ./tooling/scripts/uninstall.sh --dry-run --global
 ./tooling/scripts/uninstall.sh --global
-./tooling/scripts/install.sh --dry-run --global --layout managed
-./tooling/scripts/install.sh --global --layout managed
+make install-dry
+make install
 ```
 
-수정된 대상 때문에 ledger가 남으면 먼저 해당 대상과 백업을 검토해 제거를 완료해야 합니다. managed 설정 symlink나 공유 부모 symlink도 사용자의 검토 없이 자동 변환하지 않습니다. legacy로 돌아갈 때도 명시적 제거를 거치며, 남아 있는 공유 디렉터리·외부 스킬을 보존할 방법을 먼저 결정합니다.
+수정된 대상 때문에 ledger가 남으면 먼저 해당 대상과 백업을 검토해 제거를 완료해야 합니다. managed 설정 symlink나 공유 부모 symlink도 사용자의 검토 없이 자동 변환하지 않습니다.
 
-managed 제거는 기록된 링크와 그 백업만 처리합니다. 외부 스킬, 공유 디렉터리, 사용자가 바꾼 대상과 설정 seed는 남깁니다. 마지막 관리 링크 제거가 끝나면 ledger, metadata와 제외 기록을 함께 지웁니다. 제외해 둔 경로의 파일은 건드리지 않습니다. 남은 seed의 hook 등록은 자동 삭제하지 않으므로 dotagents hook을 더 이상 쓰지 않으면 사용자 설정에서 직접 제거해야 합니다. 설정 파일을 통째로 지우거나 다른 hook을 변경할 필요는 없습니다.
+managed 제거는 기록된 링크와 그 백업만 처리합니다. 외부 스킬, 공유 디렉터리, 사용자가 바꾼 대상과 설정 seed는 남깁니다. 마지막 링크를 처리하면 제외 기록을 지우고 ledger에 제거 완료 표식(`# dotagents-removal-complete-v1`)과 설치 홈을 기록합니다. 이어서 metadata와 ledger를 순서대로 지웁니다. 이 단계가 중단되면 같은 홈에서 `./tooling/scripts/uninstall.sh --global`을 다시 실행해 남은 기록을 정리합니다. 제외해 둔 경로의 파일은 건드리지 않습니다. 남은 seed의 hook 등록은 자동 삭제하지 않으므로 dotagents hook을 더 이상 쓰지 않으면 사용자 설정에서 직접 제거해야 합니다. 설정 파일을 통째로 지우거나 다른 hook을 변경할 필요는 없습니다.
 
-[전역 MCP 서버](../mcp-servers.md)의 적용 기록은 설치 ledger와 별개입니다. 두 layout의 설치·제거 모두 호스트의 MCP 서버와 그 기록을 건드리지 않습니다.
+[전역 MCP 서버](../mcp-servers.md)의 적용 기록은 설치 ledger와 별개입니다. 설치·제거는 호스트의 MCP 서버와 그 기록을 건드리지 않습니다.

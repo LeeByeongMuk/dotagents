@@ -24,11 +24,11 @@
 - SHA256: `fbc7b86c7b36eb0448e2a99a616b6d32f022d1f3895076ad44f4c5d65a77fe60`
 - 바이너리 commit: `2f68f47e745f69f78c137f46d4abe29230b74aa1`
 
-동일 fixture는 `.claude/settings.json`, `.codex/hooks.json` 두 경로의 작은 JSON이다. 내용은 `{"fixture":"v1"}` 계열의 가상 값이며 실제 설정·인증을 수집하지 않았다. 기존 설치기는 그 외 AI 링크도 계속 설치한다. 따라서 이 실험은 두 표본의 배포 의미를 비교하며 설치기 전체의 기능 동등성·이전 완료를 검증하지 않는다.
+당시 fixture는 `.claude/settings.json`, `.codex/hooks.json` 두 경로의 작은 JSON이다. 내용은 `{"fixture":"v1"}` 계열의 가상 값이며 실제 설정·인증을 수집하지 않았다. 기존 설치기는 그 외 AI 링크도 계속 설치한다. 따라서 이 실험은 두 표본의 배포 의미를 비교하며 설치기 전체의 기능 동등성·이전 완료를 검증하지 않는다.
 
 [compare.sh](../../environment/compare.sh)는 source·destination·config·persistent state·cache를 모두 임시 경로로 분리한다. 직접 chezmoi 호출의 HOME도 임시 경로다. 기존 설치기에는 임시 `DOTAGENTS_HOME`·`XDG_STATE_HOME`을 전달한다. 종료 시 fixture를 지운다. 네트워크 호출은 스크립트 안에 없다.
 
-비교 fixture에는 현재 checkout의 `tooling/scripts/` 전체를 복사해 설치기의 runtime helper도 함께 포함한다. 충돌을 만들기 전에 빈 fixture의 dry-run·실제 설치·제거가 성공하는지 확인하고, 이후 예상 실패는 실제 충돌 메시지도 확인한다. 원래 `3b6145f` 기준의 비교 관찰과 별개로, helper를 도입한 설치기와 조합해도 이 비교가 실행되는지 확인하는 호환성 장치다.
+현재 비교는 managed 설치에서 라이브 링크인 `.claude/CLAUDE.md`와 `.codex/AGENTS.md`에 동일한 가상 지침을 넣어 실행한다. fixture에는 현재 checkout의 `tooling/scripts/` 전체를 복사해 설치기의 runtime helper도 함께 포함한다. 충돌을 만들기 전에 빈 fixture의 dry-run·실제 설치·제거가 성공하는지 확인하고, 이후 예상 실패는 실제 충돌 메시지도 확인한다. 원래 `3b6145f` 기준의 비교 관찰과 별개로, helper를 도입한 설치기와 조합해도 이 비교가 실행되는지 확인하는 호환성 장치다.
 
 ```bash
 CHEZMOI_BIN=/absolute/path/to/verified/chezmoi ./environment/compare.sh

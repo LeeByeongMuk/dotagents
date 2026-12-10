@@ -17,7 +17,6 @@ use_home() {
   mkdir -p "$home_dir" "$state_dir"
 }
 install_managed() { DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$source_repo/tooling/scripts/install.sh" --global --layout managed "$@" > "$TEST_ROOT/output" 2>&1; }
-install_legacy() { DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$source_repo/tooling/scripts/install.sh" --global "$@" > "$TEST_ROOT/output" 2>&1; }
 remove() { DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$source_repo/tooling/scripts/uninstall.sh" --global > "$TEST_ROOT/output" 2>&1; }
 doctor() { DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$REPO_ROOT/tooling/scripts/doctor.sh" > "$TEST_ROOT/output" 2>&1; }
 snapshot() {
@@ -206,8 +205,11 @@ rm "$metadata"
 
 echo 'scenario: legacy migration is explicit and cannot write through .agents even with force'
 use_home legacy
-install_legacy
-doctor || fail 'legacy default compatibility failed'
+mkdir -p "$(dirname "$manifest")"
+ln -s "$source_repo/agents" "$home_dir/.agents"
+printf '%s\t%s\t-\n' "$home_dir/.agents" "$source_repo/agents" > "$manifest"
+! doctor || fail 'doctor accepted the retired layout'
+grep -Fq 'uninstall.sh --dry-run --global' "$TEST_ROOT/output" || fail 'missing migration guidance'
 snapshot "$source_repo/agents" "$home_dir" "$state_dir" > "$TEST_ROOT/before"
 ! install_managed --force || fail 'managed install traversed a legacy .agents link'
 snapshot "$source_repo/agents" "$home_dir" "$state_dir" > "$TEST_ROOT/after"
@@ -215,7 +217,7 @@ cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'legacy refusal wrote thro
 remove
 install_managed
 doctor || fail 'explicit uninstall/reinstall migration failed'
-! install_legacy --force || fail 'legacy install converted managed layout implicitly'
+! DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$source_repo/tooling/scripts/install.sh" --global --layout legacy --force > "$TEST_ROOT/output" 2>&1 || fail 'retired layout was accepted'
 remove
 # Even a foreign directory with a source-looking rule is not managed ownership.
 mkdir -p "$home_dir/.agents/rules"
@@ -238,7 +240,7 @@ mkdir "$TEST_ROOT/project"
 [[ -z "$(find "$TEST_ROOT/project" -mindepth 1 -print)" ]] || fail 'managed project refusal mutated project'
 use_home unsafe-settings
 mkdir "$home_dir/.claude"
-ln -s "$source_repo/agents/adapters/claude/settings.json" "$home_dir/.claude/settings.json"
+ln -s "$source_repo/agents/adapters/claude/hooks.example.json" "$home_dir/.claude/settings.json"
 ! install_managed --force || fail 'managed mode adopted a tracked settings link'
 [[ ! -e "$home_dir/.agents" ]] || fail 'settings symlink refusal partially installed'
 
@@ -293,7 +295,7 @@ doctor || fail 'doctor used caller instead of recorded relocated source'
 remove
 source_repo="$old_repo"
 
-echo 'scenario: the installed promotion skill resolves the primary checkout in both layouts'
+echo 'scenario: the installed promotion skill resolves the managed primary checkout'
 source_repo="$TEST_ROOT/promotion-source"
 mkdir "$source_repo"
 cp -R "$REPO_ROOT/agents" "$REPO_ROOT/dist" "$REPO_ROOT/tooling" "$REPO_ROOT/dotagents.toml" "$source_repo/"
@@ -319,16 +321,14 @@ ln -s "$moved_repo/agents/rules" "$home_dir/.agents/rules"
 ! resolve_promote "$managed_skill" || fail 'managed promotion accepted a mismatched live rules link'
 unlink "$home_dir/.agents/rules"
 ln -s "$source_repo/agents/rules" "$home_dir/.agents/rules"
+git -C "$source_repo" symbolic-ref HEAD refs/heads/not-main
+! resolve_promote "$managed_skill" || fail 'promotion accepted a primary checkout off main'
+git -C "$source_repo" symbolic-ref HEAD refs/heads/main
 rm "$metadata"
 ! resolve_promote "$managed_skill" || fail 'managed promotion accepted an incomplete installation record'
 use_home promote-legacy
-install_legacy
-rm "$manifest"
-legacy_skill="$home_dir/.agents/skills/dotagents-promote"
-[[ "$(resolve_promote "$legacy_skill")" == "$source_repo" ]] || fail 'promotion did not resolve a legacy install without a ledger'
-git -C "$source_repo" symbolic-ref HEAD refs/heads/not-main
-! resolve_promote "$legacy_skill" || fail 'promotion accepted a primary checkout off main'
-git -C "$source_repo" symbolic-ref HEAD refs/heads/main
+ln -s "$source_repo/agents" "$home_dir/.agents"
+! resolve_promote "$home_dir/.agents/skills/dotagents-promote" || fail 'promotion accepted the retired layout'
 use_home promote-foreign
 mkdir "$home_dir/.agents"
 ln -s "$source_repo/agents/rules" "$home_dir/.agents/rules"
@@ -430,8 +430,6 @@ refuse 'only host entry points and owned skill links can be excluded' --exclude 
 refuse 'it is not excluded' --include .agents/skills/usage-guide
 refuse 'cannot exclude and include the same target' --exclude .claude/CLAUDE.md --include .claude/CLAUDE.md
 refuse 'requires a target path' --exclude
-! install_legacy --exclude .claude/CLAUDE.md || fail 'a legacy install accepted an exclusion'
-grep -Fq 'need --global --layout managed' "$TEST_ROOT/output" || fail 'the legacy refusal did not name the supported layout'
 ! "$source_repo/tooling/scripts/install.sh" --project "$TEST_ROOT/project" --exclude CLAUDE.md > "$TEST_ROOT/output" 2>&1 || fail 'a project install accepted an exclusion'
 [[ -z "$(find "$TEST_ROOT/project" -mindepth 1 -print)" ]] || fail 'a refused project exclusion mutated the project'
 snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
@@ -500,7 +498,7 @@ echo 'scenario: a fresh install cannot adopt orphaned exclusions'
 mkdir -p "$(dirname "$manifest")"
 cp "$TEST_ROOT/good-exclusions" "$excluded_record"
 snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/before"
-for command in install_managed install_legacy remove doctor; do
+for command in install_managed remove doctor; do
   ! "$command" || fail "$command accepted orphaned exclusions"
   grep -Fq 'exclusion record without a managed installation' "$TEST_ROOT/output" || fail "$command did not explain the orphaned record"
 done

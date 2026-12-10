@@ -19,62 +19,69 @@ run_doctor() {
 source_repo="$TEST_ROOT/source"
 mkdir -p "$source_repo"
 source_repo="$(cd "$source_repo" && pwd -P)"
-cp -R "$REPO_ROOT/agents" "$REPO_ROOT/dist" "$source_repo/"
+cp -R "$REPO_ROOT/agents" "$REPO_ROOT/dist" "$REPO_ROOT/tooling" "$source_repo/"
 
 test_home="$TEST_ROOT/home"
 mkdir -p "$test_home/.codex"
 
 echo "scenario 1: an uninstalled checkout needs no global hooks"
 run_doctor 0
-grep -q '^skip: Codex commit hook link' "$TEST_ROOT/output" || fail "uninstalled hook check was not skipped"
+grep -q '^skip: Codex commit hook registration' "$TEST_ROOT/output" || fail "uninstalled hook check was not skipped"
+
+echo "scenario: distinguish an unrecorded broken root from a live foreign or previous install"
+mkdir -p "$TEST_ROOT/other-agents/rules"
+printf '%s\n' 'other tool rules' > "$TEST_ROOT/other-agents/rules/git.md"
+ln -s "$TEST_ROOT/other-agents" "$test_home/.agents"
+run_doctor 0
+grep -q '^skip: host entry points' "$TEST_ROOT/output" || fail "foreign root was treated as installed"
+unlink "$test_home/.agents"
+ln -s "$TEST_ROOT/moved-checkout/agents" "$test_home/.agents"
+run_doctor 1
+grep -Fq "broken: unrecorded .agents link ($test_home/.agents) blocks managed installation" "$TEST_ROOT/output" || fail "dangling root did not explain the installation blocker"
+[[ "$(readlink "$test_home/.agents")" == "$TEST_ROOT/moved-checkout/agents" ]] || fail "doctor changed the dangling root"
+unlink "$test_home/.agents"
+ln -s "$source_repo/agents" "$test_home/.agents"
+run_doctor 1
+grep -Fq "legacy: unrecorded .agents link ($test_home/.agents)" "$TEST_ROOT/output" || fail "previous install without a ledger was not diagnosed"
+unlink "$test_home/.agents"
 
 echo "scenario 2: missing hooks in an existing global install fail"
-ln -s "$source_repo/agents" "$test_home/.agents"
-for entry in 'claude/CLAUDE.md' 'codex/AGENTS.md' 'gemini/GEMINI.md'; do
-  mkdir -p "$(dirname "$test_home/.$entry")"
-  ln -s "$source_repo/dist/$entry" "$test_home/.$entry"
-done
-ln -s "$source_repo/agents/adapters/claude/settings.json" "$test_home/.claude/settings.json"
-mkdir -p "$test_home/.claude/skills"
-[[ -f "$source_repo/agents/skills/owned/product-development-workflow/SKILL.md" ]] || fail "core workflow fixture is missing"
-for skill_dir in "$source_repo"/agents/skills/owned/*; do
-  [[ -d "$skill_dir" ]] || continue
-  skill="${skill_dir##*/}"
-  ln -s "$skill_dir" "$test_home/.claude/skills/$skill"
-done
+DOTAGENTS_HOME="$test_home" XDG_STATE_HOME="$TEST_ROOT/state" "$source_repo/tooling/scripts/install.sh" --global > /dev/null
+manifest="$TEST_ROOT/state/dotagents/install.tsv"
+codex_hooks="$test_home/.codex/hooks.json"
+mv "$codex_hooks" "$TEST_ROOT/original-hooks.json"
 run_doctor 1
-grep -q '^missing: Codex commit hook link' "$TEST_ROOT/output" || fail "missing hook link was not diagnosed"
-[[ ! -e "$test_home/.codex/hooks.json" ]] || fail "doctor installed hooks"
+grep -q '^missing: Codex required commit hook registration' "$TEST_ROOT/output" || fail "missing hook registration was not diagnosed"
+[[ ! -e "$codex_hooks" ]] || fail "doctor installed hooks"
 
 echo "scenario 3: the installed hook passes without assuming trust"
-ln -s "$test_home/.agents/adapters/codex/hooks.json" "$test_home/.codex/hooks.json"
+cp "$TEST_ROOT/original-hooks.json" "$codex_hooks"
 run_doctor 0
-grep -q '^ok: Codex commit hook link' "$TEST_ROOT/output" || fail "valid hook link was not recognized"
+grep -q '^ok: Codex required commit hook registration' "$TEST_ROOT/output" || fail "valid registration was not recognized"
 grep -q 'trust is not checked here' "$TEST_ROOT/output" || fail "doctor implied that hooks are trusted"
 
 echo "scenario 4: a dangling hook link fails and is preserved"
-unlink "$test_home/.codex/hooks.json"
-ln -s "$TEST_ROOT/missing-hooks.json" "$test_home/.codex/hooks.json"
+unlink "$codex_hooks"
+ln -s "$TEST_ROOT/missing-hooks.json" "$codex_hooks"
 run_doctor 1
-grep -q '^broken: Codex commit hook link' "$TEST_ROOT/output" || fail "broken hook link was not diagnosed"
-[[ "$(readlink "$test_home/.codex/hooks.json")" == "$TEST_ROOT/missing-hooks.json" ]] || fail "doctor changed the broken link"
+grep -q '^missing: Codex required commit hook registration' "$TEST_ROOT/output" || fail "invalid hook file was not diagnosed"
+[[ "$(readlink "$codex_hooks")" == "$TEST_ROOT/missing-hooks.json" ]] || fail "doctor changed the broken link"
 
 echo "scenario 5: a user-owned hook file is preserved"
-unlink "$test_home/.codex/hooks.json"
-printf '%s\n' '{"hooks": {}}' > "$test_home/.codex/hooks.json"
+unlink "$codex_hooks"
+printf '%s\n' '{"hooks": {}}' > "$codex_hooks"
 run_doctor 1
-grep -q '^conflict: Codex commit hook link' "$TEST_ROOT/output" || fail "user hook conflict was not diagnosed"
-[[ "$(cat "$test_home/.codex/hooks.json")" == '{"hooks": {}}' ]] || fail "doctor changed the user hook file"
+grep -q '^missing: Codex required commit hook registration' "$TEST_ROOT/output" || fail "user hook file was not diagnosed"
+[[ "$(cat "$codex_hooks")" == '{"hooks": {}}' ]] || fail "doctor changed the user hook file"
 
 echo "scenario 6: a hook from another source is preserved"
-mv "$test_home/.codex/hooks.json" "$TEST_ROOT/other-hooks.json"
-ln -s "$TEST_ROOT/other-hooks.json" "$test_home/.codex/hooks.json"
+rm "$codex_hooks"
+ln -s "$TEST_ROOT/original-hooks.json" "$codex_hooks"
 run_doctor 1
-grep -q '^conflict: Codex commit hook link' "$TEST_ROOT/output" || fail "unexpected hook source was not diagnosed"
-[[ "$(readlink "$test_home/.codex/hooks.json")" == "$TEST_ROOT/other-hooks.json" ]] || fail "doctor changed the user hook link"
-
-unlink "$test_home/.codex/hooks.json"
-ln -s "$source_repo/agents/adapters/codex/hooks.json" "$test_home/.codex/hooks.json"
+grep -q '^missing: Codex required commit hook registration' "$TEST_ROOT/output" || fail "unexpected hook source was not diagnosed"
+[[ "$(readlink "$codex_hooks")" == "$TEST_ROOT/original-hooks.json" ]] || fail "doctor changed the user hook link"
+unlink "$codex_hooks"
+mv "$TEST_ROOT/original-hooks.json" "$codex_hooks"
 for entry in 'claude/CLAUDE.md' 'codex/AGENTS.md' 'gemini/GEMINI.md'; do
   target="$test_home/.$entry"
   echo "scenario: diagnose and preserve $entry entry point problems"
@@ -100,7 +107,7 @@ for entry in 'claude/CLAUDE.md' 'codex/AGENTS.md' 'gemini/GEMINI.md'; do
 done
 run_doctor 0
 
-link_cases=(.claude/settings.json)
+link_cases=(.agents/hooks .agents/rules .agents/templates)
 for skill_dir in "$source_repo"/agents/skills/owned/*; do
   [[ -d "$skill_dir" ]] || continue
   skill="${skill_dir##*/}"
@@ -110,10 +117,6 @@ for relative in "${link_cases[@]}"; do
   target="$test_home/$relative"
   reported_target="$target"
   fix='reinstall from the primary checkout'
-  if [[ "$relative" == .agents/* ]]; then
-    reported_target="$source_repo/agents/${relative#.agents/}"
-    fix='restore the alias in the source checkout'
-  fi
   original="$(readlink "$target")"
   echo "scenario: diagnose and preserve $relative link problems"
   unlink "$target"
@@ -140,48 +143,6 @@ for relative in "${link_cases[@]}"; do
   ln -s "$original" "$target"
 done
 run_doctor 0
-
-echo "scenario: a missing hook source must not look like an uninstalled checkout"
-mv "$source_repo/agents/adapters/codex/hooks.json" "$TEST_ROOT/hooks-source.json"
-run_doctor 1
-grep -q '^missing: Codex commit hook link source' "$TEST_ROOT/output" || fail "missing hook source behind an intact link was not diagnosed"
-unlink "$test_home/.codex/hooks.json"
-run_doctor 1
-grep -q '^missing: Codex commit hook link source' "$TEST_ROOT/output" || fail "missing hook source was not diagnosed"
-mv "$TEST_ROOT/hooks-source.json" "$source_repo/agents/adapters/codex/hooks.json"
-ln -s "$source_repo/agents/adapters/codex/hooks.json" "$test_home/.codex/hooks.json"
-
-echo "scenario: recorded installs diagnose missing, broken and replaced .agents roots"
-mkdir -p "$TEST_ROOT/state/dotagents"
-manifest="$TEST_ROOT/state/dotagents/install.tsv"
-printf '%s\t%s\t\n' "$test_home/.agents" "$source_repo/agents" > "$manifest"
-cp "$manifest" "$TEST_ROOT/manifest-before"
-run_doctor 0
-unlink "$test_home/.agents"
-run_doctor 1
-grep -q '^missing: managed .agents link' "$TEST_ROOT/output" || fail "recorded missing root was treated as uninstalled"
-grep -Fq "recorded in $manifest" "$TEST_ROOT/output" || fail "recorded missing root did not name the install record"
-[[ ! -e "$test_home/.agents" ]] || fail "doctor created .agents"
-ln -s "$TEST_ROOT/missing-agents" "$test_home/.agents"
-run_doctor 1
-grep -q '^broken: managed .agents link' "$TEST_ROOT/output" || fail "recorded broken root was treated as uninstalled"
-[[ "$(readlink "$test_home/.agents")" == "$TEST_ROOT/missing-agents" ]] || fail "doctor changed broken .agents"
-unlink "$test_home/.agents"
-mkdir -p "$TEST_ROOT/other-agents"
-ln -s "$TEST_ROOT/other-agents" "$test_home/.agents"
-run_doctor 1
-grep -q '^conflict: managed .agents link' "$TEST_ROOT/output" || fail "replaced root was not diagnosed"
-[[ "$(readlink "$test_home/.agents")" == "$TEST_ROOT/other-agents" ]] || fail "doctor changed replaced .agents"
-unlink "$test_home/.agents"
-mkdir "$test_home/.agents"
-printf '%s\n' 'user-owned directory' > "$test_home/.agents/note"
-run_doctor 1
-grep -q '^conflict: managed .agents link' "$TEST_ROOT/output" || fail "user-owned .agents directory was not diagnosed"
-[[ "$(cat "$test_home/.agents/note")" == 'user-owned directory' ]] || fail "doctor changed user-owned .agents"
-mv "$test_home/.agents" "$TEST_ROOT/user-agents"
-ln -s "$source_repo/agents" "$test_home/.agents"
-run_doctor 0
-cmp -s "$manifest" "$TEST_ROOT/manifest-before" || fail "doctor changed the install manifest"
 
 echo "scenario: global MCP servers are diagnosed only after they were applied"
 grep -q '^skip: global MCP servers (claude) are not applied' "$TEST_ROOT/output" || fail "unapplied global MCP servers were not skipped"
@@ -238,22 +199,19 @@ run_doctor 1
 grep -q '^missing: dotagents source rules' "$TEST_ROOT/output" || fail "missing source rules were treated as uninstalled"
 mv "$TEST_ROOT/git-rule.md" "$source_repo/agents/rules/git.md"
 
-echo "scenario: install records for another home do not imply a global install"
+echo "scenario: a managed record for a different home fails validation"
 test_home="$TEST_ROOT/uninstalled-home"
 mkdir "$test_home"
-run_doctor 0
-grep -q '^skip: host entry points' "$TEST_ROOT/output" || fail "unrelated install record was used"
+run_doctor 1
+grep -q '^invalid: installation metadata' "$TEST_ROOT/output" || fail "doctor used an unrelated install record"
 test_home="$TEST_ROOT/home"
 
 echo "scenario: missing generated outputs require a build"
-mkdir -p "$TEST_ROOT/unbuilt/agents"
-cp -R "$REPO_ROOT/agents/rules" "$TEST_ROOT/unbuilt/agents/"
-unlink "$test_home/.agents"
-ln -s "$TEST_ROOT/unbuilt/agents" "$test_home/.agents"
-printf '%s\t%s\t\n' "$test_home/.agents" "$TEST_ROOT/unbuilt/agents" > "$manifest"
+mv "$source_repo/dist" "$TEST_ROOT/saved-dist"
 run_doctor 1
 [[ "$(grep -c '^missing: generated host entry point' "$TEST_ROOT/output")" -eq 3 ]] || fail "missing generated files were not diagnosed"
-[[ ! -e "$TEST_ROOT/unbuilt/dist" ]] || fail "doctor generated files"
+[[ ! -e "$source_repo/dist" ]] || fail "doctor generated files"
+mv "$TEST_ROOT/saved-dist" "$source_repo/dist"
 
 echo "scenario: every link a real global install records is diagnosed when it goes missing"
 # Driven by the installer's own manifest, so a link added to install.sh but
@@ -267,6 +225,7 @@ run_installed_doctor() {
 DOTAGENTS_HOME="$installed_home" XDG_STATE_HOME="$installed_state" "$REPO_ROOT/tooling/scripts/install.sh" --global > /dev/null
 run_installed_doctor || fail "doctor rejected a fresh global install"
 while IFS=$'\t' read -r target source _; do
+  [[ "$target" != '# dotagents-layout=managed-v1' ]] || continue
   unlink "$target"
   ! run_installed_doctor || fail "doctor does not diagnose the installed link: $target"
   ln -s "$source" "$target"
@@ -277,6 +236,6 @@ unlink "$installed_home/.codex/AGENTS.md"
 printf '%s\n' 'user rules' > "$installed_home/.codex/AGENTS.md"
 DOTAGENTS_HOME="$installed_home" XDG_STATE_HOME="$installed_state" "$REPO_ROOT/tooling/scripts/uninstall.sh" --global >/dev/null
 ! run_installed_doctor || fail 'doctor accepted a partial uninstall with only a host record'
-grep -Fq "records remain in $installed_state/dotagents/install.tsv" "$TEST_ROOT/output" || fail 'partial removal did not identify the ledger'
+grep -Fq "conflict: host entry point ($installed_home/.codex/AGENTS.md)" "$TEST_ROOT/output" || fail 'partial removal did not identify the preserved target'
 
 echo "All doctor scenarios passed."

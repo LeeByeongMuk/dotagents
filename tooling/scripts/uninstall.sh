@@ -76,9 +76,9 @@ if [[ "$recorded_layout" == managed ]]; then
 fi
 records="$(install_records "$manifest" "$MODE" "$target_root")" || fail "invalid project installation paths in $manifest"
 if [[ -f "$manifest" ]]; then
-  previous_legacy_repo=""
-  if [[ "$recorded_layout" == legacy ]]; then
-    previous_legacy_repo="$(legacy_recorded_repository "$records" "$target_root")"
+  previous_repo=""
+  if [[ "$recorded_layout" != managed ]]; then
+    previous_repo="$(root_link_repository "$records" "$target_root")"
   fi
   while IFS=$'\t' read -r target _ _; do
     [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
@@ -88,7 +88,7 @@ if [[ -f "$manifest" ]]; then
     if [[ "$recorded_layout" == managed ]]; then
       managed_target_parent "$target_root" "$target" || fail "unsafe managed removal target: $target"
     else
-      legacy_target_parent "$target_root" "$target" "$REPO_ROOT" "$previous_legacy_repo" || fail "unsafe legacy removal target: $target; check for a parent through .agents or a source checkout"
+      root_link_target_parent "$target_root" "$target" "$REPO_ROOT" "$previous_repo" || fail "unsafe removal target: $target; check for a parent through .agents or a source checkout"
     fi
   done <<< "$records"
 fi
