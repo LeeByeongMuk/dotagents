@@ -107,7 +107,7 @@ Claude Code를 시작하는 셸에서 그 변수를 내보내야 한다. 변수�
 | `CLAUDE_CONFIG_DIR` 설정 | 그 디렉터리의 `.claude.json` |
 | 설정 디렉터리(`CLAUDE_CONFIG_DIR` 또는 `~/.claude`)에 예전 형식의 `.config.json`이 있음 | 그 `.config.json` |
 
-적용 기록은 대상 파일 하나에 묶인다. `CLAUDE_CONFIG_DIR`가 달라져 다른 파일이 선택되면 기록이 가리키는 파일을 알리고 중단한다. 홈에 다른 설정 파일이 함께 있으면 `note:`로 알린다. 다른 파일을 읽는 세션은 여기서 적용한 서버를 받지 않으므로, Claude Code를 시작하는 셸마다 `CLAUDE_CONFIG_DIR`가 같은지 확인한다. `CLAUDE_CODE_CUSTOM_OAUTH_URL`이 설정된 환경은 지원하지 않는다. CLI가 설정 파일 이름을 달리할 수 있는데 그 동작을 확인하지 못했으므로, `sync`와 적용한 기기의 `status`·`remove`가 변경 전에 중단한다.
+적용 기록에는 그때 선택한 파일의 실제 경로가 저장된다. `CLAUDE_CONFIG_DIR`를 바꾸거나 기존 경로에 다른 프로필로 가는 심볼릭 링크를 두면, 기록된 경로와 새 대상 경로를 알리고 중단한다. 홈에 다른 설정 파일이 함께 있으면 `note:`로 알린다. 다른 파일을 읽는 세션은 여기서 적용한 서버를 받지 않으므로, Claude Code를 시작하는 셸마다 `CLAUDE_CONFIG_DIR`가 같은지 확인한다. `CLAUDE_CODE_CUSTOM_OAUTH_URL`이 설정된 환경은 지원하지 않는다. CLI가 설정 파일 이름을 달리할 수 있는데 그 동작을 확인하지 못했으므로, `sync`와 적용한 기기의 `status`·`remove`가 변경 전에 중단한다.
 
 ## 점검
 

@@ -638,6 +638,18 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     for arguments in (['status', '--host', 'claude'], ['sync', '--host', 'claude', '--apply'], ['remove', '--host', 'claude', '--apply']):
         assert 'the apply record belongs to' in run(relocated, *arguments, ok=False)
     assert before == snapshot(relocated) and len(calls(relocated)) == 1
+    redirected = machine('redirected', {'alpha': entry('alpha')})
+    run(redirected, 'sync', '--host', 'claude', '--apply')
+    original = redirected.base / 'original.json'
+    redirected.config.rename(original)
+    other_profile = redirected.base / 'other-profile.json'
+    other_profile.write_bytes(original.read_bytes())
+    redirected.config.symlink_to(other_profile)
+    before = snapshot(redirected)
+    for action in ('status', 'sync', 'remove'):
+        flags = [] if action == 'status' else ['--apply']
+        assert 'the apply record belongs to' in run(redirected, action, '--host', 'claude', *flags, ok=False)
+    assert before == snapshot(redirected) and not calls(redirected)
     plain = machine('plain', {'alpha': entry('alpha')})
     (plain.home / '.claude').mkdir()
     (plain.home / '.claude/.claude.json').write_text('{}')
@@ -674,7 +686,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     absent.config.write_text('not json')
     assert 'host config is not valid JSON' in run(absent, 'sync', '--host', 'claude', '--apply', ok=False)
     absent.config.unlink()
-    for damaged in ('not json', '{"version": 2, "hosts": {}}', '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {"alpha": {"command": "x"}}}}}',
+    for damaged in ('not json', '{"version": 2, "hosts": {}}', '{"version": true, "hosts": {}}', '{"version": 1.0, "hosts": {}}',
+                    '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {"alpha": {"command": "x"}}}}}',
                     '{"version": 1, "hosts": {"codex": {"config": "x", "servers": {}}}}',
                     '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {}}}}',
                     '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {}, "excluded": []}}}',

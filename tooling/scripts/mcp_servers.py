@@ -158,7 +158,8 @@ def load_state(path):
     require(path.is_file() and not path.is_symlink(), "MCP apply record must be a regular file: " + str(path))
     try:
         state = json.loads(path.read_bytes())
-        valid = state["version"] == 1 and set(state) == {"version", "hosts"} and all(
+        version = state["version"]
+        valid = type(version) is int and version == 1 and set(state) == {"version", "hosts"} and all(
             host in HOSTS and {"config", "servers"} <= set(record) <= {"config", "servers", "excluded"}
             and isinstance(record["config"], str)
             # A host is recorded for the servers applied to it, for the servers
@@ -296,7 +297,9 @@ def main():
     def survey():
         current = load_state(state_path)
         record = current["hosts"].get(host, {"config": str(config), "servers": {}})
-        require(os.path.realpath(record["config"]) == os.path.realpath(config),
+        # The record already contains the resolved path selected at apply time.
+        # Resolving it again could transfer ownership to a newly linked profile.
+        require(record["config"] == str(config),
                 f"the apply record belongs to {record['config']}, but this environment selects {config}; "
                 "rerun with the same CLAUDE_CONFIG_DIR")
         # Removal owns the applied state and does not need a readable declaration.
