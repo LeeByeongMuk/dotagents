@@ -7,6 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
+source "$SCRIPT_DIR/../lib/output.sh"
 CASES_FILE="$SCRIPT_DIR/cases.json"
 SCHEMA_FILE="$SCRIPT_DIR/message.schema.json"
 PROMPT_FILE="$SCRIPT_DIR/prompt.md"
@@ -41,7 +42,7 @@ while [[ $# -gt 0 ]]; do
     --entry) ENTRY_FILE="$2"; shift ;;
     --case) CASE_ID="$2"; shift ;;
     --label) LABEL="$2"; shift ;;
-    --output) OUTPUT_FILE="$2"; shift ;;
+    --output) [[ $# -ge 2 && -n "$2" ]] || fail "--output requires a value"; OUTPUT_FILE="$2"; shift ;;
     --list) LIST_ONLY=1 ;;
     -h|--help) usage ;;
     *) fail "unknown option: $1" ;;
@@ -56,9 +57,10 @@ if [[ "$LIST_ONLY" -eq 1 ]]; then jq -r '.[].id' "$CASES_FILE"; exit 0; fi
 
 [[ "$PROVIDER" == "codex" || "$PROVIDER" == "claude" ]] || usage
 [[ -n "$MODEL" && -n "$OUTPUT_FILE" ]] || usage
-[[ "$OUTPUT_FILE" == /* ]] || fail "--output must be an absolute path"
-[[ "$OUTPUT_FILE" != "$REPO_ROOT"/* ]] || fail "write eval output outside the repository"
+resolve_eval_output
 [[ ! -e "$OUTPUT_FILE" ]] || fail "output already exists: $OUTPUT_FILE"
+
+command -v "$PROVIDER" >/dev/null || fail "$PROVIDER CLI is not installed"
 
 if [[ -z "$ENTRY_FILE" ]]; then
   if [[ "$PROVIDER" == "codex" ]]; then ENTRY_FILE="$REPO_ROOT/dist/codex/AGENTS.md"
@@ -96,6 +98,12 @@ run_claude() {
   jq -e '.structured_output // (.result | fromjson)' "$3" > "$2"
 }
 
+# Claim this new output once, before invoking the provider. A concurrent
+# run using the same destination must not mix its cases with ours.
+set -C
+exec 3> "$OUTPUT_FILE"
+set +C
+
 while IFS= read -r case_json; do
   [[ -n "$case_json" ]] || continue
   case_id="$(jq -r '.id' <<< "$case_json")"
@@ -116,8 +124,8 @@ while IFS= read -r case_json; do
   } > "$prompt_file"
 
   started_at="$(date +%s)"
-  if [[ "$PROVIDER" == "codex" ]]; then run_codex "$prompt_file" "$answer_file" "$raw_file"
-  else run_claude "$prompt_file" "$answer_file" "$raw_file"; fi
+  if [[ "$PROVIDER" == "codex" ]]; then run_codex "$prompt_file" "$answer_file" "$raw_file" 3>&-
+  else run_claude "$prompt_file" "$answer_file" "$raw_file" 3>&-; fi
   finished_at="$(date +%s)"
 
   jq -r '.message' "$answer_file" > "$message_file"
@@ -171,7 +179,7 @@ while IFS= read -r case_json; do
       pass: $pass,
       checks: {checker: $checker_pass, checker_reason: $checker_reason, type: $type_ok, language: $language_ok, breaking: $breaking_ok, revert: $revert_ok, no_trailer: $trailer_clean},
       message: $message, latency_ms: $latency_ms}' \
-    >> "$OUTPUT_FILE"
+    >&3
   printf '%s [%s] %-22s pass=%-5s checker=%-5s type=%-5s language=%-5s breaking=%-5s revert=%-5s no_trailer=%s\n' \
     "$PROVIDER/$MODEL" "$LABEL" "$case_id" "$pass" "$checker_pass" "$type_ok" "$language_ok" "$breaking_ok" "$revert_ok" "$trailer_clean"
 done <<< "$CASES_JSON"

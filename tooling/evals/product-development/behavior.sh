@@ -7,6 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
+source "$SCRIPT_DIR/../lib/output.sh"
 SKILL_DIR="$REPO_ROOT/agents/skills/owned/product-development-workflow"
 BEHAVIOR_DIR="$SCRIPT_DIR/behavior"
 SCENARIOS_FILE="$BEHAVIOR_DIR/scenarios.json"
@@ -42,7 +43,7 @@ while [[ $# -gt 0 ]]; do
     --harness) HARNESS_FILE="$2"; shift ;;
     --scenario) SCENARIO_ID="$2"; shift ;;
     --label) LABEL="$2"; shift ;;
-    --output) OUTPUT_FILE="$2"; shift ;;
+    --output) [[ $# -ge 2 && -n "$2" ]] || fail "--output requires a value"; OUTPUT_FILE="$2"; shift ;;
     -h|--help) usage ;;
     *) fail "unknown argument: $1" ;;
   esac
@@ -52,8 +53,7 @@ done
 command -v jq >/dev/null || fail "jq is required"
 [[ "$PROVIDER" == "codex" || "$PROVIDER" == "claude" ]] || usage
 [[ -n "$MODEL" && -n "$OUTPUT_FILE" ]] || usage
-[[ "$OUTPUT_FILE" == /* ]] || fail "--output must be an absolute path outside the repository"
-[[ "$OUTPUT_FILE" != "$REPO_ROOT"/* ]] || fail "write eval output outside the repository"
+resolve_eval_output
 if [[ "$PROVIDER" == "claude" ]]; then
   [[ "$EFFORT" =~ ^(low|medium|high|xhigh|max)$ ]] || fail "Claude --effort must be low, medium, high, xhigh, or max"
   command -v claude >/dev/null || fail "claude CLI is not installed"
@@ -101,6 +101,19 @@ run_claude() {
   jq -e '.structured_output // (.result | fromjson)' "$raw_file" > "$decision_file"
 }
 
+# Repeated runs deliberately append labelled samples to a regular file.
+# Open it before the first model call and keep writing to the same inode.
+command -v perl >/dev/null || fail "perl is required for safe output appends"
+exec 3>> "$OUTPUT_FILE"
+# Confirm the path still names the opened file. A second hard link could be
+# inside the repository, and a symlink must not replace the name at open time.
+perl -e '
+  my @file = stat(STDOUT);
+  exit 1 unless @file && -f _ && $file[3] == 1;
+  my @path = lstat($ARGV[0]);
+  exit 1 unless @path && -f _ && $file[0] == $path[0] && $file[1] == $path[1];
+' "$OUTPUT_FILE" >&3 || fail "cannot append to a replaced or multiply linked output"
+
 while IFS= read -r scenario_json; do
   [[ -n "$scenario_json" ]] || continue
   scenario_id="$(jq -r '.id' <<< "$scenario_json")"
@@ -119,7 +132,7 @@ while IFS= read -r scenario_json; do
 
   started_at="$(date +%s)"
   if [[ "$PROVIDER" == "codex" ]]; then
-    run_codex "$prompt_file" "$decision_file" "$raw_file"
+    run_codex "$prompt_file" "$decision_file" "$raw_file" 3>&-
     usage_json="$(jq -sc 'map(select(.usage? != null) | .usage) | last // {}' "$raw_file")"
     input_tokens="$(jq -c '.input_tokens // null' <<< "$usage_json")"
     output_tokens="$(jq -c '.output_tokens // null' <<< "$usage_json")"
@@ -127,7 +140,7 @@ while IFS= read -r scenario_json; do
     cache_read_tokens="$(jq -c '.cached_input_tokens // .input_tokens_details.cached_tokens // null' <<< "$usage_json")"
     cost_usd="null"
   else
-    run_claude "$prompt_file" "$decision_file" "$raw_file"
+    run_claude "$prompt_file" "$decision_file" "$raw_file" 3>&-
     input_tokens="$(jq -c '.usage.input_tokens // null' "$raw_file")"
     output_tokens="$(jq -c '.usage.output_tokens // null' "$raw_file")"
     reasoning_tokens="$(jq -c '.usage.thinking_tokens // null' "$raw_file")"
@@ -148,6 +161,6 @@ while IFS= read -r scenario_json; do
       provenance: {harness_sha256: $harness_sha256, host_reference_sha256: $host_sha256},
       decision: $decision,
       usage: {input_tokens: $input_tokens, cache_read_tokens: $cache_read_tokens, output_tokens: $output_tokens, reasoning_or_thinking_tokens: $reasoning_tokens, latency_ms: $latency_ms, cost_usd: $cost_usd}}' \
-    >> "$OUTPUT_FILE"
+    >&3
   echo "$PROVIDER/$MODEL/$EFFORT [$LABEL] $scenario_id: $(jq -c '{a: .authority_action, pause: .pre_execution_pause, sub: (.subagents | length), review: .model_generated_review}' "$decision_file")"
 done <<< "$SCENARIOS_JSON"

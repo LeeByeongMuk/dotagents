@@ -11,6 +11,28 @@ jq -n --arg message "$FIXTURE_MESSAGE" '{structured_output: {message: $message}}
 MOCK
 chmod +x "$scratch/claude"
 
+mkdir "$scratch/no-cli"
+for tool in bash dirname jq; do
+  ln -s "$(command -v "$tool")" "$scratch/no-cli/$tool"
+done
+if PATH="$scratch/no-cli" "$root/tooling/evals/commit-message/run.sh" \
+  --provider claude --model fixture --output "$scratch/unused.jsonl" > "$scratch/missing.out" 2>&1; then
+  echo "commit runner accepted missing CLI" >&2
+  exit 1
+fi
+grep -Fq 'claude CLI is not installed' "$scratch/missing.out"
+[[ ! -e "$scratch/unused.jsonl" ]]
+
+printf '%s\n' preserve > "$scratch/existing.jsonl"
+if PATH="$scratch:$PATH" FIXTURE_MESSAGE=unexpected \
+  "$root/tooling/evals/commit-message/run.sh" --provider claude --model fixture \
+  --case feature-korean-log --output "$scratch/existing.jsonl" > "$scratch/existing.out" 2>&1; then
+  echo "commit runner accepted existing output" >&2
+  exit 1
+fi
+grep -Fq 'output already exists' "$scratch/existing.out"
+[[ "$(cat "$scratch/existing.jsonl")" == preserve ]]
+
 check_score() {
   local name="$1" case_id="$2" message="$3" expected_language="$4" expected_revert="${5:-true}"
   local result="$scratch/$name.jsonl"

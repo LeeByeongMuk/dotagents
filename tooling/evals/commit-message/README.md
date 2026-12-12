@@ -7,11 +7,11 @@
 ## 실행
 
 ```sh
-./tooling/evals/commit-message/run.sh --provider codex --model gpt-5.6-sol \
+./tooling/evals/commit-message/run.sh --provider codex --model gpt-6.3-astra --effort ultra \
   --label candidate --output /absolute/path/outside/repo.jsonl
 ```
 
-`--entry FILE`로 다른 진입점 개정본을 주면 규칙 변경 전후를 비교할 수 있습니다. 출력은 저장소 밖 절대 경로여야 하며 기존 파일을 덮어쓰지 않습니다. 모델 도구는 모두 끄고 진입점의 SHA-256을 결과에 기록합니다.
+`--entry FILE`로 다른 진입점 개정본을 주면 규칙 변경 전후를 비교할 수 있습니다. 출력은 저장소 밖에 이미 있는 디렉터리의 새 파일을 절대 경로로 지정합니다. 모델 호출 전에 파일을 만들며 기존 파일과 심볼릭 링크를 거부합니다. 첫 사례에서 실패하면 빈 파일이 남을 수 있습니다. 모델 도구는 모두 끄고 진입점의 SHA-256을 결과에 기록합니다.
 
 ## 채점
 

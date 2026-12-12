@@ -3,6 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
+source "$SCRIPT_DIR/../lib/output.sh"
 CASES_FILE="$SCRIPT_DIR/cases.json"
 CASE_CONTRACT_FILE="$SCRIPT_DIR/case-contract.jq"
 SCHEMA_FILE="$SCRIPT_DIR/decision.schema.json"
@@ -47,7 +48,7 @@ while [[ $# -gt 0 ]]; do
     --effort) [[ $# -ge 2 ]] || fail "--effort requires a value"; EFFORT="$2"; shift ;;
     --case) [[ $# -ge 2 ]] || fail "--case requires a value"; CASE_ID="$2"; shift ;;
     --harness) [[ $# -ge 2 ]] || fail "--harness requires a value"; HARNESS_FILE="$2"; shift ;;
-    --output) [[ $# -ge 2 ]] || fail "--output requires a value"; OUTPUT_FILE="$2"; shift ;;
+    --output) [[ $# -ge 2 && -n "$2" ]] || fail "--output requires a value"; OUTPUT_FILE="$2"; shift ;;
     --force) FORCE_OUTPUT=1 ;;
     --list) LIST_ONLY=1 ;;
     -h|--help) usage; exit 0 ;;
@@ -78,21 +79,11 @@ fi
 
 if [[ -n "$OUTPUT_FILE" ]]; then
   command -v perl >/dev/null || fail "perl is required for safe atomic output publishing"
-  [[ "$OUTPUT_FILE" == /* ]] || fail "--output must be an absolute path outside the repository"
+  resolve_eval_output
   output_dir="$(dirname "$OUTPUT_FILE")"
-  [[ -d "$output_dir" ]] || fail "output directory does not exist: $output_dir"
-  output_dir="$(cd "$output_dir" && pwd -P)"
-  output_name="$(basename "$OUTPUT_FILE")"
-  resolved_output="$output_dir/$output_name"
-  [[ "$resolved_output" != "$REPO_ROOT" && "$resolved_output" != "$REPO_ROOT/"* ]] || fail "write eval output outside the repository"
-  [[ ! -L "$OUTPUT_FILE" ]] || fail "--output must not be a symbolic link"
   if [[ -e "$OUTPUT_FILE" && "$FORCE_OUTPUT" -eq 0 ]]; then
     fail "output already exists; choose another path or pass --force"
   fi
-  if [[ -e "$OUTPUT_FILE" && ! -f "$OUTPUT_FILE" ]]; then
-    fail "existing output is not a regular file"
-  fi
-  OUTPUT_FILE="$resolved_output"
 fi
 
 if [[ "$PROVIDER" == "codex" ]]; then

@@ -77,6 +77,7 @@ required=(
   tooling/tests/modern_web_guidance_test.sh
   tooling/tests/hooks_test.sh
   tooling/tests/build_test.sh
+  tooling/evals/lib/output.sh
   tooling/evals/product-development/README.md
   tooling/evals/product-development/case-contract.jq
   tooling/evals/product-development/cases.json
@@ -119,7 +120,7 @@ else
   ok "no broken symbolic links"
 fi
 
-for script in "$REPO_ROOT"/tooling/scripts/*.sh "$REPO_ROOT"/tooling/scripts/lib/*.sh "$REPO_ROOT"/tooling/tests/*.sh "$REPO_ROOT"/tooling/evals/product-development/*.sh; do
+for script in "$REPO_ROOT"/tooling/scripts/*.sh "$REPO_ROOT"/tooling/scripts/lib/*.sh "$REPO_ROOT"/tooling/tests/*.sh "$REPO_ROOT"/tooling/evals/{lib,commit-message,product-development}/*.sh; do
   bash -n "$script" || bad "shell syntax failed: ${script#"$REPO_ROOT/"}"
 done
 ok "shell syntax"

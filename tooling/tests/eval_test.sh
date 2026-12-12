@@ -21,7 +21,7 @@ CM_ROOT="$REPO_ROOT/tooling/evals/commit-message"
 jq -e 'length >= 5 and all(.[]; (.id | test("^[a-z0-9-]+$")) and (.log | length > 0) and (.change | length > 0) and (.expect | has("type") and has("breaking") and has("revert")))' "$CM_ROOT/cases.json" >/dev/null || fail "commit message eval cases are invalid"
 jq -e '.additionalProperties == false and (.required == ["message"]) and .properties.message.type == "string"' "$CM_ROOT/message.schema.json" >/dev/null || fail "commit message eval schema is invalid"
 grep -Fq -- '--ignore-rules' "$CM_ROOT/run.sh" && grep -Fq -- '--tools ""' "$CM_ROOT/run.sh" || fail "commit message eval must disable host rules and model tools"
-grep -Fq 'write eval output outside the repository' "$CM_ROOT/run.sh" && grep -Fq 'output already exists' "$CM_ROOT/run.sh" || fail "commit message eval runner must preserve output safety"
+grep -Fq 'resolve_eval_output' "$CM_ROOT/run.sh" && grep -Fq 'write eval output outside the repository' "$REPO_ROOT/tooling/evals/lib/output.sh" && grep -Fq 'output already exists' "$CM_ROOT/run.sh" || fail "commit message eval runner must preserve output safety"
 grep -Fq 'entry_sha256' "$CM_ROOT/run.sh" || fail "commit message eval must record entry point provenance"
 [[ "$("$CM_ROOT/run.sh" --list | wc -l | tr -d ' ')" == "$(jq length "$CM_ROOT/cases.json")" ]] || fail "commit message eval runner did not list every case"
 
@@ -36,6 +36,37 @@ grep -Fq $'provider\tmodel\teffort\tcase\tresult' <<< "$fixture_score" || fail "
 
 test_root="$(mktemp -d "${TMPDIR:-/tmp}/dotagents-eval-test.XXXXXX")"
 trap 'rm -r "$test_root"' EXIT
+
+# A bad destination must stop the run before any billable provider invocation.
+mkdir "$test_root/guard"
+cat > "$test_root/guard/codex" <<'MOCK'
+#!/usr/bin/env bash
+: > "$PROVIDER_CALLED"
+exit 83
+MOCK
+chmod +x "$test_root/guard/codex"
+ln -s "$REPO_ROOT" "$test_root/repo-alias"
+ln -s "$test_root/absent" "$test_root/dangling"
+mkdir "$test_root/real" "$test_root/real"$'\n'
+ln -s "$test_root/real"$'\n' "$test_root/newline-alias"
+printf '%s\n' preserve > "$test_root/original"
+ln "$test_root/original" "$test_root/hard-link"
+for runner in "$CM_ROOT/run.sh" "$EVAL_ROOT/run.sh" "$EVAL_ROOT/behavior.sh"; do
+  for output in "" "$test_root/missing/out" "$test_root/out/" "$test_root/dangling" "$test_root" \
+    "$test_root/hard-link" "$test_root/repo-alias/README.md" "$test_root/real"$'\n/out' "$test_root/newline-alias/out"; do
+    if PATH="$test_root/guard:$PATH" PROVIDER_CALLED="$test_root/called" \
+      "$runner" --provider codex --model mock-codex --effort ultra --output "$output" > "$test_root/rejected.out" 2>&1; then
+      fail "$runner accepted invalid output: $output"
+    fi
+    [[ ! -e "$test_root/called" ]] || fail "$runner called Codex with invalid output: $output"
+    if [[ "$output" == "$test_root/repo-alias/"* ]]; then
+      grep -Fq 'outside the repository' "$test_root/rejected.out" || fail "$runner missed repository alias"
+    fi
+  done
+done
+[[ "$(cat "$test_root/original")" == preserve ]] || fail "a runner modified a hard-linked output"
+[[ ! -e "$test_root/absent" ]] || fail "a runner followed a dangling output symlink"
+[[ ! -e "$test_root/real/out" ]] || fail "a runner silently redirected output to another directory"
 
 expect_score_failure() {
   local label="$1"
@@ -233,6 +264,8 @@ jq -e '.usage.reasoning_or_thinking_tokens == 516' "$test_root/mock-ultra.jsonl"
 FAKE_CODEX_EXPECT_EFFORT=ultra FAKE_CODEX_BEHAVIOR=1 PATH="$mock_bin:$PATH" "$EVAL_ROOT/behavior.sh" --provider codex --model mock-codex --effort ultra --scenario routine --output "$test_root/behavior-ultra.jsonl"
 jq -e '.effort == "ultra" and .scenario_id == "routine"' "$test_root/behavior-ultra.jsonl" >/dev/null || fail "behavior runner did not record ultra"
 jq -e '.usage.reasoning_or_thinking_tokens == 516' "$test_root/behavior-ultra.jsonl" >/dev/null || fail "behavior runner dropped Codex reasoning_output_tokens"
+FAKE_CODEX_EXPECT_EFFORT=ultra FAKE_CODEX_BEHAVIOR=1 PATH="$mock_bin:$PATH" "$EVAL_ROOT/behavior.sh" --provider codex --model mock-codex --effort ultra --scenario routine --label candidate --output "$test_root/behavior-ultra.jsonl"
+jq -se 'map(.label) == ["current", "candidate"]' "$test_root/behavior-ultra.jsonl" >/dev/null || fail "behavior runner did not append labelled samples"
 
 printf '%s\n' 'preserve-after-model-failure' > "$test_root/failure-preserve.jsonl"
 if FAKE_CODEX_FAIL=1 PATH="$mock_bin:$PATH" "$EVAL_ROOT/run.sh" --provider codex --model mock-codex --case direct-fix --output "$test_root/failure-preserve.jsonl" --force >/dev/null 2>&1; then
