@@ -17,7 +17,6 @@ use_home() {
   mkdir -p "$home_dir" "$state_dir"
 }
 install_managed() { DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$source_repo/tooling/scripts/install.sh" --global --layout managed "$@" > "$TEST_ROOT/output" 2>&1; }
-install_legacy() { DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$source_repo/tooling/scripts/install.sh" --global "$@" > "$TEST_ROOT/output" 2>&1; }
 remove() { DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$source_repo/tooling/scripts/uninstall.sh" --global > "$TEST_ROOT/output" 2>&1; }
 doctor() { DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$REPO_ROOT/tooling/scripts/doctor.sh" > "$TEST_ROOT/output" 2>&1; }
 snapshot() {
@@ -81,6 +80,35 @@ grep -q 'foreign root content' "$home_dir/.agents/foreign-note" || fail 'remove 
 grep -q 'added after installation' "$home_dir/.agents/skills/added-by-tool/SKILL.md" || fail 'remove deleted a skill added by another tool'
 doctor || fail 'leftover user-owned directories imply an installation'
 grep -q '^skip: host entry points' "$TEST_ROOT/output" || fail 'doctor inferred ownership from a shared directory'
+
+echo 'scenario: overlapping writers cannot replace the installation ledger'
+use_home overlap
+mkdir -p "$home_dir/.claude" "$TEST_ROOT/overlap-bin"
+printf 'original\n' > "$home_dir/.claude/CLAUDE.md"
+cat > "$TEST_ROOT/overlap-bin/mv" <<'WRAPPER'
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="$ORIGINAL_PATH"
+if [[ "$2" == "$XDG_STATE_HOME/dotagents/install.tsv" && ! -e "$OTHER_OUTPUT" ]]; then
+  # Run a competing writer after links have changed but before the ledger is
+  # published. Restoring PATH prevents recursive interception of its own mv.
+  if "$OTHER_SCRIPT" --global ${OTHER_OPTION:-} > "$OTHER_OUTPUT" 2>&1; then
+    echo "competing writer succeeded" >&2
+    exit 1
+  fi
+fi
+exec mv "$@"
+WRAPPER
+chmod +x "$TEST_ROOT/overlap-bin/mv"
+ORIGINAL_PATH="$PATH" PATH="$TEST_ROOT/overlap-bin:$PATH" OTHER_OUTPUT="$TEST_ROOT/other-remove" \
+  OTHER_SCRIPT="$source_repo/tooling/scripts/uninstall.sh" install_managed --force
+grep -Fq 'installation lock' "$TEST_ROOT/other-remove" || fail 'uninstall entered an active installation'
+[[ ! -e "$manifest.lock" ]] || fail 'install retained its lock'
+ORIGINAL_PATH="$PATH" PATH="$TEST_ROOT/overlap-bin:$PATH" OTHER_OUTPUT="$TEST_ROOT/other-install" \
+  OTHER_SCRIPT="$source_repo/tooling/scripts/install.sh" OTHER_OPTION=--force remove
+grep -Fq 'installation lock' "$TEST_ROOT/other-install" || fail 'install entered an active removal'
+[[ ! -e "$manifest.lock" && ! -e "$manifest" && ! -e "$metadata" ]] || fail 'removal left records or a lock'
+[[ "$(cat "$home_dir/.claude/CLAUDE.md")" == original && -z "$(find "$home_dir" -type l)" ]] || fail 'overlap lost the backup or orphaned links'
 
 echo 'scenario: a hook registration must belong to one valid JSON document'
 use_home invalid-settings
@@ -206,8 +234,17 @@ rm "$metadata"
 
 echo 'scenario: legacy migration is explicit and cannot write through .agents even with force'
 use_home legacy
-install_legacy
-doctor || fail 'legacy default compatibility failed'
+mkdir -p "$(dirname "$manifest")"
+ln -s "$source_repo/agents" "$home_dir/.agents"
+printf '%s\t%s\t-\n' "$home_dir/.agents" "$source_repo/agents" > "$manifest"
+mv "$manifest" "$TEST_ROOT/legacy-ledger"
+ln -s "$TEST_ROOT/legacy-ledger" "$manifest"
+! remove || fail 'uninstall followed a symbolic legacy ledger'
+[[ -L "$home_dir/.agents" && -L "$manifest" ]] || fail 'a symbolic ledger changed the legacy install'
+unlink "$manifest"
+mv "$TEST_ROOT/legacy-ledger" "$manifest"
+! doctor || fail 'doctor accepted the retired layout'
+grep -Fq 'uninstall.sh --dry-run --global' "$TEST_ROOT/output" || fail 'missing migration guidance'
 snapshot "$source_repo/agents" "$home_dir" "$state_dir" > "$TEST_ROOT/before"
 ! install_managed --force || fail 'managed install traversed a legacy .agents link'
 snapshot "$source_repo/agents" "$home_dir" "$state_dir" > "$TEST_ROOT/after"
@@ -215,7 +252,7 @@ cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'legacy refusal wrote thro
 remove
 install_managed
 doctor || fail 'explicit uninstall/reinstall migration failed'
-! install_legacy --force || fail 'legacy install converted managed layout implicitly'
+! DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$source_repo/tooling/scripts/install.sh" --global --layout legacy --force > "$TEST_ROOT/output" 2>&1 || fail 'retired layout was accepted'
 remove
 # Even a foreign directory with a source-looking rule is not managed ownership.
 mkdir -p "$home_dir/.agents/rules"
@@ -238,9 +275,22 @@ mkdir "$TEST_ROOT/project"
 [[ -z "$(find "$TEST_ROOT/project" -mindepth 1 -print)" ]] || fail 'managed project refusal mutated project'
 use_home unsafe-settings
 mkdir "$home_dir/.claude"
-ln -s "$source_repo/agents/adapters/claude/settings.json" "$home_dir/.claude/settings.json"
+ln -s "$source_repo/agents/adapters/claude/hooks.example.json" "$home_dir/.claude/settings.json"
 ! install_managed --force || fail 'managed mode adopted a tracked settings link'
 [[ ! -e "$home_dir/.agents" ]] || fail 'settings symlink refusal partially installed'
+
+echo 'scenario: retirement cannot follow a parent link installed by the same upgrade'
+use_home retired-parent
+install_managed
+unlink "$home_dir/.agents/rules"
+mkdir "$home_dir/.agents/rules"
+ln -s "$source_repo/agents/hooks" "$source_repo/agents/rules/retired"
+printf '%s\t%s\t-\n' "$home_dir/.agents/rules/retired" "$source_repo/agents/hooks" >> "$manifest"
+snapshot "$source_repo/agents" "$home_dir" "$state_dir" > "$TEST_ROOT/before"
+! install_managed --force || fail 'retirement followed a newly installed parent link'
+snapshot "$source_repo/agents" "$home_dir" "$state_dir" > "$TEST_ROOT/after"
+cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'unsafe retirement changed the source or installation'
+unlink "$source_repo/agents/rules/retired"
 
 use_home metadata
 install_managed
@@ -268,6 +318,32 @@ for damage in missing version duplicate unknown root source header orphan; do
   cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail "$damage metadata caused mutations"
 done
 cp "$TEST_ROOT/good-metadata" "$metadata"
+echo 'scenario: damaged ledger rows cannot redirect a backup or relinquish a managed link'
+printf 'unrelated\n' > "$TEST_ROOT/unrelated"
+for damage in outside settings traversal duplicate truncated excluded; do
+  awk -F '\t' -v damage="$damage" -v outside="$TEST_ROOT/unrelated" -v settings="$home_dir/.claude/settings.json" '
+    BEGIN { OFS="\t" }
+    $1 ~ /CLAUDE\.md$/ {
+      if (damage == "duplicate") print
+      if (damage == "truncated") { print $1, $2; next }
+      if (damage == "outside") $3=outside
+      if (damage == "settings") $3=settings
+      if (damage == "traversal") $3=$1 ".backup/../settings.json"
+      if (damage == "excluded") $3=$1 ".backup"
+    }
+    { print }
+  ' "$TEST_ROOT/good-manifest" > "$manifest"
+  if [[ "$damage" == excluded ]]; then
+    printf '%s\n' "$home_dir/.claude/CLAUDE.md.backup" > "$manifest.excluded.tsv"
+  fi
+  snapshot "$home_dir" "$state_dir" "$TEST_ROOT/unrelated" > "$TEST_ROOT/before"
+  ! doctor || fail "doctor accepted a damaged ledger ($damage)"
+  ! install_managed --exclude .claude/CLAUDE.md || fail "exclusion accepted a damaged ledger ($damage)"
+  ! remove || fail "uninstall accepted a damaged ledger ($damage)"
+  snapshot "$home_dir" "$state_dir" "$TEST_ROOT/unrelated" > "$TEST_ROOT/after"
+  cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail "a damaged ledger caused changes ($damage)"
+  [[ "$damage" != excluded ]] || unlink "$manifest.excluded.tsv"
+done
 cp "$TEST_ROOT/good-manifest" "$manifest"
 # Uninstall must also refuse a replaced shared parent instead of unlinking source.
 mv "$home_dir/.agents" "$home_dir/saved-agents"
@@ -293,7 +369,7 @@ doctor || fail 'doctor used caller instead of recorded relocated source'
 remove
 source_repo="$old_repo"
 
-echo 'scenario: the installed promotion skill resolves the primary checkout in both layouts'
+echo 'scenario: the installed promotion skill resolves the managed primary checkout'
 source_repo="$TEST_ROOT/promotion-source"
 mkdir "$source_repo"
 cp -R "$REPO_ROOT/agents" "$REPO_ROOT/dist" "$REPO_ROOT/tooling" "$REPO_ROOT/dotagents.toml" "$source_repo/"
@@ -319,16 +395,14 @@ ln -s "$moved_repo/agents/rules" "$home_dir/.agents/rules"
 ! resolve_promote "$managed_skill" || fail 'managed promotion accepted a mismatched live rules link'
 unlink "$home_dir/.agents/rules"
 ln -s "$source_repo/agents/rules" "$home_dir/.agents/rules"
+git -C "$source_repo" symbolic-ref HEAD refs/heads/not-main
+! resolve_promote "$managed_skill" || fail 'promotion accepted a primary checkout off main'
+git -C "$source_repo" symbolic-ref HEAD refs/heads/main
 rm "$metadata"
 ! resolve_promote "$managed_skill" || fail 'managed promotion accepted an incomplete installation record'
 use_home promote-legacy
-install_legacy
-rm "$manifest"
-legacy_skill="$home_dir/.agents/skills/dotagents-promote"
-[[ "$(resolve_promote "$legacy_skill")" == "$source_repo" ]] || fail 'promotion did not resolve a legacy install without a ledger'
-git -C "$source_repo" symbolic-ref HEAD refs/heads/not-main
-! resolve_promote "$legacy_skill" || fail 'promotion accepted a primary checkout off main'
-git -C "$source_repo" symbolic-ref HEAD refs/heads/main
+ln -s "$source_repo/agents" "$home_dir/.agents"
+! resolve_promote "$home_dir/.agents/skills/dotagents-promote" || fail 'promotion accepted the retired layout'
 use_home promote-foreign
 mkdir "$home_dir/.agents"
 ln -s "$source_repo/agents/rules" "$home_dir/.agents/rules"
@@ -430,8 +504,6 @@ refuse 'only host entry points and owned skill links can be excluded' --exclude 
 refuse 'it is not excluded' --include .agents/skills/usage-guide
 refuse 'cannot exclude and include the same target' --exclude .claude/CLAUDE.md --include .claude/CLAUDE.md
 refuse 'requires a target path' --exclude
-! install_legacy --exclude .claude/CLAUDE.md || fail 'a legacy install accepted an exclusion'
-grep -Fq 'need --global --layout managed' "$TEST_ROOT/output" || fail 'the legacy refusal did not name the supported layout'
 ! "$source_repo/tooling/scripts/install.sh" --project "$TEST_ROOT/project" --exclude CLAUDE.md > "$TEST_ROOT/output" 2>&1 || fail 'a project install accepted an exclusion'
 [[ -z "$(find "$TEST_ROOT/project" -mindepth 1 -print)" ]] || fail 'a refused project exclusion mutated the project'
 snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
@@ -465,15 +537,26 @@ echo 'scenario: uninstall ends the exclusions and leaves the kept files alone'
 mkdir "$TEST_ROOT/cleanup-bin"
 cat > "$TEST_ROOT/cleanup-bin/unlink" <<'WRAPPER'
 #!/usr/bin/env bash
-[[ "$1" != "$BLOCKED_EXCLUSIONS" ]] || exit 73
+[[ "$1" != "$BLOCKED_RECORD" ]] || exit 73
 exec "$REAL_UNLINK" "$@"
 WRAPPER
 chmod +x "$TEST_ROOT/cleanup-bin/unlink"
 real_unlink="$(command -v unlink)"
-if PATH="$TEST_ROOT/cleanup-bin:$PATH" REAL_UNLINK="$real_unlink" BLOCKED_EXCLUSIONS="$excluded_record" remove; then
+if PATH="$TEST_ROOT/cleanup-bin:$PATH" REAL_UNLINK="$real_unlink" BLOCKED_RECORD="$excluded_record" remove; then
   fail 'uninstall reported success after exclusion cleanup failed'
 fi
 [[ -f "$metadata" && -f "$excluded_record" && "$(cat "$manifest")" == '# dotagents-layout=managed-v1' ]] || fail 'exclusion cleanup failure lost the remaining install state'
+# Both remaining sidecar cleanup steps can fail independently.
+for blocked in "$metadata" "$manifest"; do
+  if PATH="$TEST_ROOT/cleanup-bin:$PATH" REAL_UNLINK="$real_unlink" BLOCKED_RECORD="$blocked" remove; then
+    fail "uninstall reported success after cleanup failed for $blocked"
+  fi
+  [[ -f "$manifest" && ! -e "$excluded_record" ]] || fail 'missing retry information'
+  ! install_managed || fail 'install accepted an unfinished removal'
+  ! doctor || fail 'doctor accepted an unfinished removal'
+  DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$source_repo/tooling/scripts/uninstall.sh" --global --dry-run > "$TEST_ROOT/output"
+  grep -Fq 'would finish removing installation records' "$TEST_ROOT/output" || fail 'cleanup preview omitted the pending operation'
+done
 remove
 [[ ! -e "$manifest" && ! -e "$metadata" && ! -e "$excluded_record" ]] || fail 'uninstall kept the exclusion record'
 [[ "$(cat "$home_dir/.claude/CLAUDE.md")" == 'my Claude instructions' ]] || fail 'uninstall changed an excluded entry point'
@@ -489,7 +572,7 @@ echo 'scenario: a fresh install cannot adopt orphaned exclusions'
 mkdir -p "$(dirname "$manifest")"
 cp "$TEST_ROOT/good-exclusions" "$excluded_record"
 snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/before"
-for command in install_managed install_legacy remove doctor; do
+for command in install_managed remove doctor; do
   ! "$command" || fail "$command accepted orphaned exclusions"
   grep -Fq 'exclusion record without a managed installation' "$TEST_ROOT/output" || fail "$command did not explain the orphaned record"
 done
@@ -507,8 +590,9 @@ operation="${0##*/}"
 real="$MANAGED_TEST_MV"
 [[ "$operation" != ln ]] || real="$MANAGED_TEST_LN"
 target="${@: -1}"
-if [[ "$operation" == ln && "$1" != -s ]]; then
-  target="${target%/}/${1##*/}"
+if [[ "$operation" == ln && "$target" == */ ]]; then
+  source_path="${@: -2:1}"
+  target="${target%/}/${source_path##*/}"
 fi
 if [[ "$target" == "${HOST_CREATE_TARGET:-}" ]]; then
   case "$HOST_CREATE_KIND" in
@@ -532,6 +616,41 @@ fi
 exec "$real" "$@"
 WRAPPER
   chmod +x "$failure_bin/$operation"
+done
+
+echo 'scenario: interrupted managed removal preserves the remaining links and exclusions'
+use_home stop-removal
+mkdir -p "$home_dir/.claude"
+printf '%s\n' 'original host rules' > "$home_dir/.claude/CLAUDE.md"
+install_managed --force --exclude .gemini/GEMINI.md
+status=0
+PATH="$failure_bin:$PATH" FAIL_OPERATION=mv FAIL_TARGET="$home_dir/.claude/CLAUDE.md" FAIL_SIGNAL=TERM remove || status=$?
+[[ "$status" -eq 143 && ! -e "$manifest.lock" ]] || fail 'interrupted removal did not stop cleanly'
+[[ "$(cat "$home_dir/.claude/CLAUDE.md")" == 'original host rules' ]] || fail 'lost restored host file'
+[[ -L "$home_dir/.codex/AGENTS.md" && -f "$metadata" && -f "$manifest.excluded.tsv" ]] || fail 'lost pending work or sidecars'
+grep -Fxq '# dotagents-layout=managed-v1' "$manifest" || fail 'lost managed ledger header'
+! grep -Fq "$home_dir/.claude/CLAUDE.md" "$manifest" || fail 'completed row remained pending'
+remove
+[[ ! -e "$manifest" && ! -e "$metadata" && ! -e "$manifest.excluded.tsv" && -z "$(find "$home_dir" -type l)" ]] || fail 'retry left records or links'
+[[ "$(cat "$home_dir/.claude/CLAUDE.md")" == 'original host rules' ]] || fail 'retry touched the restored file'
+
+echo 'scenario: a concurrent directory or identical link is never entered or rolled back'
+for kind in directory symlink; do
+  use_home "late-link-$kind"
+  target="$home_dir/.agents/rules"
+  outside="$source_repo/agents/rules"
+  snapshot "$outside" > "$TEST_ROOT/before"
+  if PATH="$failure_bin:$PATH" HOST_CREATE_TARGET="$target" HOST_CREATE_KIND="$kind" HOST_OUTSIDE="$outside" install_managed; then
+    fail "installer accepted a concurrent $kind at the link target"
+  fi
+  snapshot "$outside" > "$TEST_ROOT/after"
+  cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'installer followed a concurrent link into the source'
+  [[ ! -e "$manifest" && ! -e "$metadata" ]] || fail 'concurrent link conflict committed state'
+  if [[ "$kind" == symlink ]]; then
+    [[ "$(readlink "$target")" == "$outside" ]] || fail 'rollback removed a concurrent link'
+  else
+    [[ -d "$target" && -z "$(ls -A "$target")" ]] || fail 'installer wrote into a concurrent directory'
+  fi
 done
 
 echo 'scenario: a host can publish its own settings at the same instant as the seed'
@@ -590,6 +709,7 @@ for signal in error INT TERM; do
     fi
     [[ ! -L "$home_dir/.claude/CLAUDE.md" && "$(cat "$home_dir/.claude/CLAUDE.md")" == 'original host rules' ]] || fail "$stage $signal lost original host file"
     [[ ! -e "$manifest" && ! -e "$metadata" ]] || fail "$stage $signal committed partial state"
+    [[ ! -e "$manifest.lock" ]] || fail "$stage $signal left the installation locked"
     [[ ! -e "$home_dir/.claude/settings.json" && ! -e "$home_dir/.codex/hooks.json" ]] || fail "$stage $signal left uncommitted seeds"
     [[ -d "$home_dir/.agents/skills/foreign" ]] || fail "$stage $signal lost foreign content"
     [[ -z "$(find "$home_dir" -type l -print)" ]] || fail "$stage $signal left installed links"

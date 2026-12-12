@@ -1,10 +1,50 @@
 #!/usr/bin/env bash
 MANAGED_LEDGER_HEADER='# dotagents-layout=managed-v1'
+REMOVAL_HEADER='# dotagents-removal-complete-v1'
+
+# A terminal can signal the whole process group. Let the calling shell handle
+# the stop after it knows whether this filesystem operation succeeded.
+finish_file_operation() (
+  trap '' HUP INT TERM
+  exec "$@"
+)
+
+# All writers of one ledger share the lock, including rollback and removal
+# retries. Read-only callers never create a state directory or lock.
+release_install_lock() {
+  trap '' HUP INT TERM
+  rmdir "$install_lock" || {
+    echo "error: could not release installation lock: $install_lock" >&2
+    return 1
+  }
+  if [[ -n "$remove_empty_state_dir" ]]; then
+    rmdir "$remove_empty_state_dir" 2>/dev/null || true
+  fi
+}
+
+acquire_install_lock() {
+  local interrupted=0
+  install_lock="${1}.lock"
+  remove_empty_state_dir=""
+  # Defer a stop until we know whether this invocation owns the directory.
+  trap 'interrupted=129' HUP
+  trap 'interrupted=130' INT
+  trap 'interrupted=143' TERM
+  if ! finish_file_operation mkdir "$install_lock" 2>/dev/null; then
+    echo "error: cannot acquire installation lock: $install_lock; check for another install or uninstall before retrying" >&2
+    exit 1
+  fi
+  trap release_install_lock EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  if [[ "$interrupted" -ne 0 ]]; then exit "$interrupted"; fi
+}
 
 # Fixed installation declarations and the bounded global managed-layout contract.
 # Format: target relative to home/project | source | kind | diagnostic label.
 fixed_install_entries() {
-  local mode="$1" layout="$2" agents="$3" repo
+  local mode="$1" agents="$2" repo
   repo="$(dirname "$agents")"
   if [[ "$mode" == project ]]; then
     printf '%s\n' ".agents|$agents|root|managed .agents link" \
@@ -13,23 +53,14 @@ fixed_install_entries() {
       "GEMINI.md|$repo/dist/gemini/GEMINI.md|host|host entry point"
     return
   fi
-  if [[ "$layout" == legacy ]]; then
-    printf '%s\n' ".agents|$agents|root|managed .agents link"
-  else
-    printf '%s\n' ".agents/rules|$agents/rules|link|shared rules link" \
-      ".agents/hooks|$agents/hooks|link|shared hooks link" \
-      ".agents/templates|$agents/templates|link|shared templates link"
-  fi
-  printf '%s\n' ".claude/CLAUDE.md|$repo/dist/claude/CLAUDE.md|host|host entry point" \
+  printf '%s\n' ".agents/rules|$agents/rules|link|shared rules link" \
+    ".agents/hooks|$agents/hooks|link|shared hooks link" \
+    ".agents/templates|$agents/templates|link|shared templates link" \
+    ".claude/CLAUDE.md|$repo/dist/claude/CLAUDE.md|host|host entry point" \
     ".codex/AGENTS.md|$repo/dist/codex/AGENTS.md|host|host entry point" \
-    ".gemini/GEMINI.md|$repo/dist/gemini/GEMINI.md|host|host entry point"
-  if [[ "$layout" == legacy ]]; then
-    printf '%s\n' ".claude/settings.json|$agents/adapters/claude/settings.json|link|Claude settings link" \
-      ".codex/hooks.json|$agents/adapters/codex/hooks.json|link|Codex commit hook link"
-  else
-    printf '%s\n' ".claude/settings.json|$agents/adapters/claude/hooks.example.json|seed|Claude required commit hook" \
-      ".codex/hooks.json|$agents/adapters/codex/hooks.json|seed|Codex required commit hook"
-  fi
+    ".gemini/GEMINI.md|$repo/dist/gemini/GEMINI.md|host|host entry point" \
+    ".claude/settings.json|$agents/adapters/claude/hooks.example.json|seed|Claude required commit hook" \
+    ".codex/hooks.json|$agents/adapters/codex/hooks.json|seed|Codex required commit hook"
 }
 
 # Reject symlinked parents before managed writes, including retirement/removal.
@@ -56,10 +87,10 @@ managed_target_parent() {
   [[ -n "$component" && "$component" != . && "$component" != .. ]]
 }
 
-# The legacy root link can change during install or when its backup is restored.
+# Project installs and previous global installs link the entire .agents root.
 # Reject any parent path that passes through it, or reaches a source checkout
 # directly. Ordinary symlinked host directories outside those roots still work.
-legacy_target_parent() {
+root_link_target_parent() {
   local root="$1" target="$2" repo="$3" previous_repo="$4" relative parent resolved_root
   [[ "$target" == "$root"/* ]] || return 1
   relative="${target#"$root"/}"
@@ -76,20 +107,23 @@ legacy_target_parent() {
 install_records() {
   local manifest="$1" mode="$2" root="$3"
   [[ -f "$manifest" ]] || return 0
-  if [[ "$mode" != project ]]; then
-    cat "$manifest"
-    return
-  fi
-  DOTAGENTS_PROJECT_ROOT="$root" awk -F '\t' '
-    BEGIN { root=ENVIRON["DOTAGENTS_PROJECT_ROOT"]; OFS="\t" }
-    FNR == NR {
+  local -a inputs=("$manifest")
+  # First pass for projects only, to recover the old root before expanding rows.
+  if [[ "$mode" == project ]]; then inputs+=("$manifest"); fi
+  DOTAGENTS_INSTALL_ROOT="$root" awk -F '\t' -v mode="$mode" -v header="$MANAGED_LEDGER_HEADER" '
+    BEGIN { root=ENVIRON["DOTAGENTS_INSTALL_ROOT"]; OFS="\t" }
+    mode == "global" && NR == 1 && $0 == header { print; next }
+    mode == "project" && FNR == NR {
       if ($1 ~ /\/\.agents$/) old_root=substr($1, 1, length($1)-8)
       else if (!fallback && match($1, /\/(AGENTS\.md|CLAUDE\.md|GEMINI\.md|\.claude\/skills\/[a-z0-9-]+)$/))
         fallback=substr($1, 1, RSTART-1)
       next
     }
     function local_path(path,   prefix) {
-      if (path ~ /^\//) {
+      if (mode == "global") {
+        if (index(path, root "/") != 1) return ""
+        path=substr(path, length(root)+2)
+      } else if (path ~ /^\//) {
         prefix=(old_root ? old_root : fallback)
         if (prefix == "") prefix=root
         if (!prefix || index(path, prefix "/") != 1) return ""
@@ -100,16 +134,18 @@ install_records() {
     }
     {
       target=local_path($1)
-      backup=(($3 == "" || $3 == "-") ? "-" : local_path($3))
-      if (NF != 3 || !target || $2 !~ /^\// || !backup) exit 1
+      backup=(($3 == "-" || (mode == "project" && $3 == "")) ? "-" : local_path($3))
+      if (NF != 3 || !target || seen[target]++ || $2 !~ /^\// || $0 ~ /\|/ || !backup) exit 1
+      # A restore moves this file. Never take another target or an unrelated
+      # sibling as a backup, even in a ledger written before a project move.
       if (backup != "-") {
-        parent=target; sub(/[^\/]+$/, "", parent)
-        backup_parent=backup; sub(/[^\/]+$/, "", backup_parent)
-        if (parent != backup_parent || backup == target) exit 1
+        suffix=substr(backup, length(target)+1)
+        if (seen[backup]++ || index(backup, target ".") != 1 ||
+            (suffix != ".backup" && suffix !~ /^\.dotagents-backup\.[0-9]+(\.[0-9]+)?$/)) exit 1
       }
       print target, $2, backup
     }
-  ' "$manifest" "$manifest"
+  ' "${inputs[@]}"
 }
 
 # Targets this machine keeps out of a managed install, one absolute path per
@@ -122,11 +158,10 @@ read_install_exclusions() {
   [[ -f "$record" && ! -L "$record" ]] || {
     echo "error: the exclusion record must be a regular file: $record" >&2; return 1;
   }
-  # An excluded path cannot also be an owned ledger entry. In that state
-  # uninstall cannot tell whether it should remove the link or preserve it.
+  # An excluded path cannot also be a link or backup handled by uninstall.
   DOTAGENTS_INSTALL_ROOT="$root" awk -F '\t' '
     BEGIN { prefix=ENVIRON["DOTAGENTS_INSTALL_ROOT"] "/" }
-    FILENAME == ARGV[1] { owned[$1]=1; next }
+    FILENAME == ARGV[1] { owned[$1]=1; owned[$3]=1; next }
     {
       path=substr($0, length(prefix)+1)
       if (index($0, prefix) != 1 || !length(path) || $0 ~ /[\t|]/ ||
@@ -140,6 +175,25 @@ read_install_exclusions() {
   }
 }
 
+# Reinstall and uninstall share the same ownership and backup rules.
+preview_link_removal() {
+  local target="$1" source="$2" backup="$3"
+  if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
+    echo "Would remove managed link: $target"
+    if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) ]]; then
+      echo "Would restore backup: $backup -> $target"
+    fi
+  else
+    echo "Would leave modified or missing target untouched: $target"
+    if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) ]]; then
+      echo "Would keep earlier backup at: $backup"
+    fi
+  fi
+  if [[ "$backup" != "-" && ! -e "$backup" && ! -L "$backup" ]]; then
+    echo "Recorded backup is missing: $backup"
+  fi
+}
+
 # Parameters are the layout scope, installation root and expanded row fields.
 write_install_row() {
   local mode="$1" root="$2" target="$3" source="$4" backup="$5"
@@ -150,7 +204,7 @@ write_install_row() {
   printf '%s\t%s\t%s\n' "$target" "$source" "$backup"
 }
 
-legacy_recorded_repository() {
+root_link_repository() {
   local records="$1" root="$2" agents
   agents="$(DOTAGENTS_ROOT_LINK="$root/.agents" awk -F '\t' '$1 == ENVIRON["DOTAGENTS_ROOT_LINK"] { print $2; exit }' <<< "$records")"
   if [[ "$agents" == /*/agents ]]; then
@@ -159,13 +213,25 @@ legacy_recorded_repository() {
 }
 
 # Sidecar is data, never sourced. Old ledgers retain the unchanged three-column
-# format. Only managed installs need explicit metadata; a legacy .agents row or
-# an unrecorded legacy symlink remains supported by the calling diagnostic.
+# format for project installs and for removing previous global installations.
 read_install_layout() {
   local manifest="$1" root="$2" mode="${3:-global}" metadata line key value count=0 keys='|'
   metadata="${manifest}.meta.tsv"
-  recorded_layout=legacy
+  recorded_layout=unrecorded
   recorded_agents=''
+  if [[ -L "$manifest" || ( -e "$manifest" && ! -f "$manifest" ) ]]; then
+    echo "error: expected a regular installation ledger: $manifest" >&2
+    return 1
+  fi
+  if [[ -f "$manifest" && "$(head -n 1 "$manifest")" == "$REMOVAL_HEADER" ]]; then
+    echo "error: final removal cleanup pending in $manifest; rerun uninstall.sh --global for the recorded home" >&2
+    return 1
+  fi
+  # Use the same validated rows for diagnostics, removal and installation.
+  recorded_entries="$(install_records "$manifest" "$mode" "$root")" || {
+    echo "error: invalid $mode installation ledger: $manifest; review its targets and backups" >&2
+    return 1
+  }
   if [[ ! -e "$metadata" && ! -L "$metadata" ]]; then
     if [[ -f "$manifest" ]] && { grep -Fqx -- "$MANAGED_LEDGER_HEADER" "$manifest" || awk -F '\t' -v root="$root" 'index($1, root "/.agents/") == 1 { found=1 } END { exit !found }' "$manifest"; }; then
       echo "error: managed installation metadata is missing: $metadata; restore it before install/remove" >&2
@@ -174,6 +240,13 @@ read_install_layout() {
     if [[ "$mode" == global && ( -e "${manifest}.excluded.tsv" || -L "${manifest}.excluded.tsv" ) ]]; then
       echo "error: exclusion record without a managed installation: ${manifest}.excluded.tsv; restore its ledger and metadata or move the stale record aside" >&2
       return 1
+    fi
+    if [[ -f "$manifest" ]]; then
+      if [[ "$mode" == project ]]; then
+        recorded_layout=project
+      else
+        recorded_layout=legacy
+      fi
     fi
     return 0
   fi
@@ -203,4 +276,12 @@ read_install_layout() {
   [[ "$count" -eq 4 && "$keys" == *'|version|'* && "$keys" == *'|layout|'* && "$keys" == *'|agents|'* && "$keys" == *'|target_root|'* ]] || {
     echo "error: incomplete managed installation metadata: $metadata" >&2; return 1;
   }
+}
+
+# Install and removal recognize the recorded link text, even when its source
+# no longer exists. A different link to the same inode is a user replacement.
+managed_link_matches() {
+  local records="$1" target="$2" source="$3"
+  [[ "$records" == *$'\n'"$target"$'\t'"$source"$'\t'* &&
+     -L "$target" && "$(readlink "$target")" == "$source" ]]
 }

@@ -8,14 +8,14 @@ source "$SCRIPT_DIR/lib/install-layout.sh"
 source "$SCRIPT_DIR/lib/paths.sh"
 DRY_RUN=0
 FORCE=0
-MODE="global"
-LAYOUT="legacy"
+MODE=""
+layout_option=0
 PROJECT_DIR=""
 EXCLUDE=()
 INCLUDE=()
 
 usage() {
-  echo "Usage: $0 [--dry-run] [--force] [--global [--layout legacy|managed] [--exclude PATH]... [--include PATH]... | --project PATH]"
+  echo "Usage: $0 [--dry-run] [--force] [--global [--layout managed] [--exclude PATH]... [--include PATH]... | --project PATH]"
 }
 
 fail() {
@@ -27,13 +27,18 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
     --force) FORCE=1 ;;
-    --global) MODE="global" ;;
+    --global)
+      [[ "$MODE" != project ]] || fail "--global and --project cannot be combined"
+      MODE="global"
+      ;;
     --layout)
-      [[ $# -ge 2 ]] || fail "--layout requires legacy or managed"
-      LAYOUT="$2"
+      [[ $# -ge 2 ]] || fail "--layout requires managed"
+      [[ "$2" == managed ]] || fail "unsupported layout: $2 (global installs use managed)"
+      layout_option=1
       shift
       ;;
     --project)
+      [[ "$MODE" != global ]] || fail "--global and --project cannot be combined"
       [[ $# -ge 2 ]] || fail "--project requires a path"
       MODE="project"
       PROJECT_DIR="$2"
@@ -49,11 +54,11 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
+MODE="${MODE:-global}"
 
-[[ "$LAYOUT" == legacy || "$LAYOUT" == managed ]] || fail "unknown layout: $LAYOUT"
-[[ "$MODE" == global || "$LAYOUT" == legacy ]] || fail "managed layout is global only"
-if [[ ${#EXCLUDE[@]} -gt 0 || ${#INCLUDE[@]} -gt 0 ]]; then
-  [[ "$MODE" == global && "$LAYOUT" == managed ]] || fail "--exclude and --include need --global --layout managed"
+if [[ "$MODE" == project ]]; then
+  [[ "$layout_option" -eq 0 ]] || fail "--layout is global only"
+  [[ ${#EXCLUDE[@]} -eq 0 && ${#INCLUDE[@]} -eq 0 ]] || fail "--exclude and --include need --global"
 fi
 
 # Resolve and validate the complete desired set before target/manifest mutation.
@@ -76,24 +81,27 @@ for path in "$target_root" "$REPO_ROOT"; do
   [[ "$path" != *$'\t'* && "$path" != *$'\n'* && "$path" != *'|'* ]] || fail "installation paths cannot contain tabs, newlines or pipes"
 done
 metadata="${manifest}.meta.tsv"
+install_lock=""
+if [[ "$DRY_RUN" -eq 0 && -d "${manifest%/*}" ]]; then
+  acquire_install_lock "$manifest"
+fi
 read_install_layout "$manifest" "$target_root" "$MODE" || fail "invalid installation metadata; restore it before continuing"
 if [[ "$MODE" == global ]]; then
-  if [[ "$recorded_layout" != "$LAYOUT" && -f "$manifest" ]]; then
-    fail "layout changes require explicit uninstall, then reinstall with --layout $LAYOUT"
+  if [[ "$recorded_layout" != managed && -f "$manifest" ]]; then
+    fail "previous installation found: review uninstall.sh --dry-run --global, then uninstall before reinstalling"
   fi
-  if [[ "$LAYOUT" == managed && -L "$target_root/.agents" ]]; then
+  if [[ -L "$target_root/.agents" ]]; then
     fail "managed layout refuses a symbolic .agents root; uninstall/review the legacy layout first"
   fi
 fi
-records="$(install_records "$manifest" "$MODE" "$target_root")" || fail "invalid project installation paths in $manifest"
-previous_legacy_repo=""
-if [[ "$LAYOUT" == legacy ]]; then
-  previous_legacy_repo="$(legacy_recorded_repository "$records" "$target_root")"
+previous_project_repo=""
+if [[ "$MODE" == project ]]; then
+  previous_project_repo="$(root_link_repository "$recorded_entries" "$target_root")"
 fi
 entries=()
 seeds=()
 excludable=()
-fixed="$(fixed_install_entries "$MODE" "$LAYOUT" "$REPO_ROOT/agents")"
+fixed="$(fixed_install_entries "$MODE" "$REPO_ROOT/agents")"
 while IFS='|' read -r relative source kind label; do
   case "$kind:$relative" in
     root:*|link:.agents/*) [[ -d "$source" ]] || fail "missing installation source directory: $source" ;;
@@ -109,7 +117,7 @@ done <<< "$fixed"
 while IFS= read -r skill; do
   entries+=("$target_root/.claude/skills/$skill|$REPO_ROOT/agents/skills/owned/$skill")
   excludable+=("$target_root/.claude/skills/$skill")
-  if [[ "$LAYOUT" == managed ]]; then
+  if [[ "$MODE" == global ]]; then
     entries+=("$target_root/.agents/skills/$skill|$REPO_ROOT/agents/skills/owned/$skill")
     excludable+=("$target_root/.agents/skills/$skill")
   fi
@@ -137,7 +145,7 @@ exclusion_target() {
 
 excluded=()
 excluded_record="${manifest}.excluded.tsv"
-if [[ "$MODE" == global && "$LAYOUT" == managed ]]; then
+if [[ "$MODE" == global ]]; then
   recorded_exclusions="$(read_install_exclusions "$manifest" "$target_root")" || fail "invalid exclusion record; restore or remove it before continuing"
   while IFS= read -r target; do
     # A recorded target this version no longer installs has nothing to exclude.
@@ -201,29 +209,10 @@ fi
 
 validate_target_parent() {
   local target="$1"
-  if [[ "$LAYOUT" == managed ]]; then
-    managed_target_parent "$target_root" "$target" || fail "unsafe managed target: $target"
-  else
-    legacy_target_parent "$target_root" "$target" "$REPO_ROOT" "$previous_legacy_repo" || fail "unsafe legacy install target: $target; check for a parent through .agents or a source checkout"
+  managed_target_parent "$target_root" "$target" || fail "unsafe $MODE install target: $target"
+  if [[ "$MODE" == project ]]; then
+    root_link_target_parent "$target_root" "$target" "$REPO_ROOT" "$previous_project_repo" || fail "unsafe project install target: $target; check for a parent through .agents or a source checkout"
   fi
-  local parent relative current component
-  local -a components
-  [[ "$target" == "$target_root"/* ]] || fail "install target escapes the target root: $target"
-  parent="$(dirname "$target")"
-  [[ "$parent" == "$target_root" ]] && return 0
-  relative="${parent#"$target_root"/}"
-  current="$target_root"
-  IFS='/' read -r -a components <<< "$relative"
-  for component in "${components[@]}"; do
-    [[ -n "$component" && "$component" != "." && "$component" != ".." ]] || fail "unsafe install path component: $target"
-    current="$current/$component"
-    if [[ "$MODE" == "project" && -L "$current" ]]; then
-      fail "project install parent must not be a symbolic link: $current"
-    fi
-    if [[ -e "$current" || -L "$current" ]]; then
-      [[ -d "$current" ]] || fail "install parent is not a directory: $current"
-    fi
-  done
 }
 
 validate_seed_target() {
@@ -236,7 +225,7 @@ for entry in "${entries[@]}"; do
   validate_target_parent "${entry%%|*}"
 done
 
-if [[ "$LAYOUT" == managed ]]; then
+if [[ "$MODE" == global ]]; then
   for entry in "${seeds[@]}"; do
     validate_target_parent "${entry%%|*}"
     validate_seed_target "${entry%%|*}"
@@ -244,12 +233,14 @@ if [[ "$LAYOUT" == managed ]]; then
   if [[ -f "$manifest" ]]; then
     while IFS=$'\t' read -r target _ _; do
       [[ -z "$target" || "$target" == "$MANAGED_LEDGER_HEADER" ]] || validate_target_parent "$target"
-    done <<< "$records"
+    done <<< "$recorded_entries"
   fi
 fi
 
 echo "Mode: $MODE"
-echo "Layout: $LAYOUT"
+if [[ "$MODE" == global ]]; then
+  echo "Layout: managed"
+fi
 echo "Repository: $REPO_ROOT"
 echo "Manifest: $manifest"
 echo "Targets:"
@@ -260,20 +251,20 @@ if [[ ${#excluded[@]} -gt 0 ]]; then
   echo "Excluded (not managed on this machine; existing items stay yours):"
   printf '  %s\n' "${excluded[@]}"
 fi
-if [[ "$LAYOUT" == managed ]]; then
+if [[ "$MODE" == global ]]; then
   echo "Settings: missing files get minimal hook seeds; existing files remain user-owned."
 fi
 
 previous_source() {
   local wanted="$1"
   [[ -f "$manifest" ]] || return 1
-  DOTAGENTS_TARGET="$wanted" awk -F '\t' '$1 == ENVIRON["DOTAGENTS_TARGET"] { print $2; found=1; exit } END { if (!found) exit 1 }' <<< "$records"
+  DOTAGENTS_TARGET="$wanted" awk -F '\t' '$1 == ENVIRON["DOTAGENTS_TARGET"] { print $2; found=1; exit } END { if (!found) exit 1 }' <<< "$recorded_entries"
 }
 
 previous_backup() {
   local wanted="$1"
   [[ -f "$manifest" ]] || return 1
-  DOTAGENTS_TARGET="$wanted" awk -F '\t' '$1 == ENVIRON["DOTAGENTS_TARGET"] { print $3; found=1; exit } END { if (!found) exit 1 }' <<< "$records"
+  DOTAGENTS_TARGET="$wanted" awk -F '\t' '$1 == ENVIRON["DOTAGENTS_TARGET"] { print $3; found=1; exit } END { if (!found) exit 1 }' <<< "$recorded_entries"
 }
 
 is_managed_link() {
@@ -299,20 +290,10 @@ if [[ -f "$manifest" ]]; then
       validate_target_parent "$target"
       retired+=("$target")
       if [[ "$DRY_RUN" -eq 1 ]]; then
-        if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
-          echo "Would remove managed link: $target"
-          if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) ]]; then
-            echo "Would restore backup: $backup -> $target"
-          fi
-        else
-          echo "Would leave modified or missing target untouched: $target"
-          if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) ]]; then
-            echo "Would keep earlier backup at: $backup"
-          fi
-        fi
+        preview_link_removal "$target" "$source" "$backup"
       fi
     fi
-  done <<< "$records"
+  done <<< "$recorded_entries"
 fi
 
 conflicts=()
@@ -333,7 +314,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
       printf 'Would back up and replace: %s\n' "${conflicts[@]}"
     else
       printf 'Conflict (installation would stop): %s\n' "${conflicts[@]}"
-      if [[ "$MODE" == global && "$LAYOUT" == managed ]]; then
+      if [[ "$MODE" == global ]]; then
         echo "Keep an existing host entry point or skill with --exclude PATH, or back up and replace every conflict with --force."
       fi
     fi
@@ -346,13 +327,22 @@ if [[ ${#conflicts[@]} -gt 0 && "$FORCE" -ne 1 ]]; then
   echo "Conflicts detected; nothing was changed:" >&2
   printf '  %s\n' "${conflicts[@]}" >&2
   echo "Review them or rerun with --force to back them up first." >&2
-  if [[ "$MODE" == global && "$LAYOUT" == managed ]]; then
+  if [[ "$MODE" == global ]]; then
     echo "To keep an existing host entry point or skill instead, rerun with --exclude PATH for it." >&2
   fi
   exit 2
 fi
 
-mkdir -p "$(dirname "$manifest")"
+if [[ -z "$install_lock" ]]; then
+  # A first install creates the state path only after a clean preflight.
+  # Do not apply that empty plan over a concurrent installer's new records.
+  mkdir -p "${manifest%/*}"
+  acquire_install_lock "$manifest"
+  [[ "$recorded_layout" == unrecorded && -z "${recorded_exclusions:-}" ]] || fail "installation changed during preflight; rerun to review it"
+  for path in "$manifest" "$metadata" "$excluded_record"; do
+    [[ ! -e "$path" && ! -L "$path" ]] || fail "installation changed during preflight; rerun to review it"
+  done
+fi
 transaction_dir="$(mktemp -d "${manifest}.transaction.XXXXXX")"
 temp_manifest="$transaction_dir/install.tsv"
 committed=0
@@ -366,7 +356,8 @@ seed_dirs=()
 
 finish_install() {
   local status=$? index kind original destination rollback_failed=0
-  trap - EXIT INT TERM
+  trap - EXIT
+  trap '' HUP INT TERM
   set +e
   if [[ "$committed" -ne 1 ]]; then
     echo "Installation failed; rolling back changes." >&2
@@ -430,6 +421,7 @@ finish_install() {
   else
     echo "Rollback incomplete; recovery files kept in: $transaction_dir" >&2
   fi
+  release_install_lock || status=1
   exit "$status"
 }
 
@@ -442,11 +434,11 @@ fi
 if [[ -f "$metadata" ]]; then
   cp -Pp "$metadata" "$transaction_dir/previous-metadata"
 fi
-if [[ "$LAYOUT" == managed && -f "$excluded_record" ]]; then
+if [[ "$MODE" == global && -f "$excluded_record" ]]; then
   cp -Pp "$excluded_record" "$transaction_dir/previous-exclusions"
 fi
 : > "$temp_manifest"
-if [[ "$LAYOUT" == managed ]]; then
+if [[ "$MODE" == global ]]; then
   printf '%s\n' "$MANAGED_LEDGER_HEADER" >> "$temp_manifest"
 fi
 
@@ -491,8 +483,20 @@ for entry in "${entries[@]}"; do
   fi
 
   mkdir -p "$(dirname "$target")"
+  # For managed links, give ln the parent so that a newly arrived directory
+  # (or a link to it) cannot turn into a destination inside the user's files.
+  destination="$target"
+  if [[ "$MODE" == global ]]; then
+    [[ "${source##*/}" == "${target##*/}" ]] || fail "unexpected managed link name: $target"
+    destination="${target%/*}/"
+  fi
+  link_index=${#undo_kind[@]}
   undo_kind+=("link") undo_from+=("$source") undo_to+=("$target")
-  ln -s "$source" "$target"
+  if ! ln -s -n "$source" "$destination"; then
+    # A concurrent installer may have created the very same link.
+    unset "undo_kind[$link_index]" "undo_from[$link_index]" "undo_to[$link_index]"
+    fail "could not install link: $target"
+  fi
   write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" >> "$temp_manifest"
 done
 
@@ -500,9 +504,8 @@ done
 # would. A target changed since install is left alone.
 if [[ ${#retired[@]} -gt 0 ]]; then
   for target in "${retired[@]}"; do
-    if [[ "$LAYOUT" == legacy ]]; then
-      legacy_target_parent "$target_root" "$target" "$REPO_ROOT" "$previous_legacy_repo" || fail "unsafe legacy retirement target: $target; check for a parent through .agents or a source checkout"
-    fi
+    # A newly installed link may now be a parent of a retired entry.
+    validate_target_parent "$target"
     source="$(previous_source "$target" 2>/dev/null || true)"
     backup="$(previous_backup "$target" 2>/dev/null || echo '-')"
     if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
@@ -525,7 +528,7 @@ if [[ ${#retired[@]} -gt 0 ]]; then
   done
 fi
 
-if [[ "$LAYOUT" == managed ]]; then
+if [[ "$MODE" == global ]]; then
   for entry in "${seeds[@]}"; do
     target="${entry%%|*}"
     source="${entry#*|}"
@@ -562,7 +565,7 @@ if [[ "$LAYOUT" == managed ]]; then
 fi
 manifest_commit_started=1
 mv "$temp_manifest" "$manifest"
-if [[ "$LAYOUT" == managed ]]; then
+if [[ "$MODE" == global ]]; then
   metadata_commit_started=1
   mv "$transaction_dir/metadata" "$metadata"
   exclusions_commit_started=1
@@ -575,6 +578,6 @@ if [[ "$LAYOUT" == managed ]]; then
 fi
 committed=1
 echo "Installation complete."
-if [[ "$LAYOUT" == managed ]]; then
+if [[ "$MODE" == global ]]; then
   echo "Run make doctor to check required hook registration; manually integrate existing user settings when reported."
 fi

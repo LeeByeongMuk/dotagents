@@ -17,48 +17,23 @@
 | PR 작업 | 인증된 GitHub CLI(`gh`) |
 | 선택 개발 환경 프로필 | 별도 chezmoi. [준비 방법](../environment/README.md) |
 
-macOS Homebrew에서는 `make deps`로 Git·jq·ripgrep·gh를 설치합니다. Python과 chezmoi는 이 명령이 설치하지 않습니다. `make doctor`는 기본 도구와 전역 설치 상태를 점검하며 Python 버전이나 chezmoi 준비 여부는 검사하지 않습니다.
+macOS Homebrew에서는 `make deps`로 Git·jq·ripgrep·gh를 설치합니다. Python과 chezmoi는 이 명령이 설치하지 않습니다. `make doctor`는 기본 도구와 전역 설치 상태를 점검합니다. Python 3.11 이상이 있으면 전역 MCP 서버도 점검합니다. chezmoi 준비 방법은 [개발 환경 프로필 안내](../environment/README.md)를 따릅니다.
 
-## 설치 방식 선택
-
-| 방식 | 사용할 때 | 설정 처리 |
-| --- | --- | --- |
-| `managed` 첫 설치 권장 | 다른 도구의 스킬과 사용자 설정을 함께 유지할 때 | 기존 일반 설정 파일 보존, 없을 때만 최소 훅 설정 생성 |
-| `legacy` 명령 기본값 | `.agents` 전체와 호스트 설정을 dotagents 원본에 연결할 때 | Claude 설정·Codex 훅 설정도 링크 |
-
-두 방식 모두 공통 지침과 모든 직접 만든 스킬을 연결합니다. 프로필로 일부 스킬만 고르는 기능은 없습니다. 경로별 소유권과 기록 형식의 원본은 [설치 레이아웃 설계](designs/install-layouts.md)입니다.
-
-### managed 설치
-
-```bash
-./tooling/scripts/install.sh --dry-run --global --layout managed
-./tooling/scripts/install.sh --global --layout managed
-make doctor
-```
-
-공유 `.agents/skills`에는 직접 만든 스킬별 링크만 추가합니다. 기존 Claude·Codex 일반 설정 파일은 덮어쓰거나 병합하지 않습니다. 파일이 없을 때 생성한 최소 훅 설정도 이후에는 사용자 소유이며 자동 갱신하지 않습니다.
-
-이미 쓰던 전역 지침이나 이름이 같은 스킬이 있으면 미리보기가 충돌로 표시하고 설치를 중단합니다. 유지할지 교체할지는 [기존 전역 설정이 있을 때](#기존-전역-설정이-있을-때)에서 항목별로 고릅니다.
-
-기존 설정에 필수 훅이 없으면 doctor가 안내하는 예제에서 필요한 등록만 수동 통합합니다. 공유 부모 디렉터리나 설정 경로가 심볼릭 링크이면 중단하며 `--force`로 우회할 수 없습니다. legacy에서 전환할 때는 [이행 절차](designs/install-layouts.md#이행과-제거)에 따라 기존 설치를 제거한 뒤 다시 설치합니다.
-
-### legacy 설치
-
-`make install-dry`는 `--global --force`의 변경을 미리 보여주고, `make install`은 이를 적용합니다. 미리보기의 `Would back up and replace` 행에 표시된 기존 파일·디렉터리·링크를 같은 디렉터리의 타임스탬프가 붙은 경로로 백업한 뒤 교체합니다. 이후 Claude는 저장소의 `settings.json` 전체를 사용하므로 권한 확인을 생략하는 `bypassPermissions` 모드, 플러그인과 상태줄 설정도 적용됩니다. 상태줄은 claude-hud 플러그인이 설치되어 있을 때만 표시됩니다. Codex의 훅은 저장소의 `hooks.json`을 사용하며, Codex의 `config.toml`과 Gemini 사용자 설정은 각 호스트에서 관리합니다.
+## managed 설치
 
 ```bash
 make install-dry
-# 변경 대상을 검토한 뒤
 make install
 make doctor
 ```
 
-충돌이 있으면 중단하는 legacy 설치를 원할 때는 아래 명령을 사용합니다.
+공유 `.agents/skills`에는 직접 만든 스킬별 링크만 추가합니다. 기존 Claude·Codex 일반 설정 파일은 그대로 사용합니다. 파일이 없을 때 생성한 최소 훅 설정도 이후에는 사용자 소유이며 자동 갱신하지 않습니다.
 
-```bash
-./tooling/scripts/install.sh --dry-run --global
-./tooling/scripts/install.sh --global
-```
+이미 쓰던 전역 지침이나 이름이 같은 스킬이 있으면 미리보기에 충돌이 표시됩니다. 선택 없이 설치하면 변경 전에 중단합니다. 유지할지 교체할지는 [기존 전역 설정이 있을 때](#기존-전역-설정이-있을-때)에서 항목별로 고릅니다.
+
+기존 설정에 필수 훅이 없으면 doctor가 안내하는 예제에서 필요한 등록만 수동 통합합니다. 공유 부모 디렉터리나 설정 경로가 심볼릭 링크이면 중단하며 `--force`로 우회할 수 없습니다. legacy에서 전환할 때는 [이행 절차](designs/install-layouts.md#이행과-제거)에 따라 기존 설치를 제거한 뒤 다시 설치합니다.
+
+별도 프로필을 쓴다면 경로를 확인하세요. 설치기와 `make doctor`의 링크·훅 검사는 홈의 `.claude`, `.codex`, `.gemini`를 사용합니다. [Claude Code의 `CLAUDE_CONFIG_DIR`](https://code.claude.com/docs/en/env-vars)이나 [Codex의 `CODEX_HOME`](https://developers.openai.com/codex/guides/agents-md)을 다른 디렉터리로 지정하면 호스트가 읽는 파일이 다를 수 있습니다. [MCP 명령과 진단](mcp-servers.md#설정-파일-선택)은 `CLAUDE_CONFIG_DIR`를 따릅니다.
 
 ### 설치 후 확인
 
@@ -74,15 +49,15 @@ make doctor
 | --- | --- | --- | --- |
 | 호스트 지침 (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.gemini/GEMINI.md`) | `--exclude <경로>` | Claude Code와 Gemini CLI는 import 지원. [호스트별 방법](#지침을-함께-쓰기) | `--force`로 백업 후 교체 |
 | dotagents 스킬과 이름이 같은 기존 스킬 (`~/.claude/skills/<이름>`, `~/.agents/skills/<이름>`) | `--exclude <경로>` | 이름이 다른 스킬은 선택 없이 함께 유지 | `--force`로 백업 후 교체 |
-| 설정 (`~/.claude/settings.json`, `~/.codex/hooks.json`) | managed의 기본 동작 | 필수 훅 등록만 직접 추가. `make doctor`가 안내 | legacy 설치에서만 가능 |
+| 설정 (`~/.claude/settings.json`, `~/.codex/hooks.json`) | managed의 기본 동작 | 필수 훅 등록만 직접 추가. `make doctor`가 안내 | 설정 파일은 사용자 소유 |
 | 공통 `~/.agents/rules`·`hooks`·`templates` | 불가. 훅 등록과 지침이 이 경로를 사용 | 해당 없음 | `--force`로 백업 후 교체 |
 | 전역 MCP 서버 | 적용하지 않으면 그대로. 적용할 때 이름이 같은 서버는 `--exclude <ID>`로 유지 | 선언하지 않은 기존 서버는 적용해도 그대로 유지 | 이름이 같은 기존 서버를 직접 지운 뒤 적용 |
 
-`--exclude`는 managed 방식에서만 쓸 수 있습니다. legacy는 `.agents` 전체와 설정을 원본에 연결하므로 충돌 전체를 `--force`로 교체하거나 설치를 중단합니다. MCP 서버는 설치와 별개의 명령으로 적용하며 서버별 선택은 [전역 MCP 서버 안내](mcp-servers.md#기기별-제외)를 따릅니다.
+MCP 서버는 설치와 별개의 명령으로 적용하며 서버별 선택은 [전역 MCP 서버 안내](mcp-servers.md#기기별-제외)를 따릅니다.
 
 | 원하는 결과 | 방법 |
 | --- | --- |
-| 기존 전역을 정리하고 dotagents로 통일 | `--force`로 설치. 설정까지 저장소 것으로 쓰려면 legacy 설치. MCP는 [이름이 같은 서버를 지운 뒤 적용](mcp-servers.md#기기별-제외) |
+| 기존 전역을 정리하고 dotagents로 통일 | `--force`로 지침·스킬 충돌을 백업한 뒤 교체. 설정의 훅은 직접 통합. MCP는 [이름이 같은 서버를 지운 뒤 적용](mcp-servers.md#기기별-제외) |
 | 지침·스킬은 dotagents, MCP 서버는 그대로 | `--force`로 설치하고 MCP 적용 명령은 실행하지 않음 |
 | 내 지침은 그대로, 스킬과 커밋 훅만 사용 | 지침 경로를 `--exclude`로 지정해 설치 |
 | 기존 지침과 dotagents 지침을 함께 사용 | [지침을 함께 쓰기](#지침을-함께-쓰기) |
@@ -90,11 +65,11 @@ make doctor
 ### 유지할 항목 고르기
 
 ```bash
-./tooling/scripts/install.sh --dry-run --global --layout managed
+./tooling/scripts/install.sh --dry-run --global
 # 충돌 목록에서 유지할 경로를 고른 뒤 같은 옵션으로 다시 미리보기
-./tooling/scripts/install.sh --dry-run --global --layout managed --force \
+./tooling/scripts/install.sh --dry-run --global --force \
   --exclude .claude/CLAUDE.md --exclude .claude/skills/usage-guide
-./tooling/scripts/install.sh --global --layout managed --force \
+./tooling/scripts/install.sh --global --force \
   --exclude .claude/CLAUDE.md --exclude .claude/skills/usage-guide
 make doctor
 ```
@@ -115,7 +90,7 @@ make doctor
 | --- | --- |
 | Claude Code, dotagents 지침을 기본으로 | `--force`로 교체한 뒤 백업된 기존 지침에서 유지할 내용을 `~/.claude/rules/` 아래 Markdown 파일로 옮깁니다. 이 디렉터리의 규칙은 모든 프로젝트에서 함께 로드됩니다. |
 | Claude Code, 내 지침을 기본으로 | `.claude/CLAUDE.md`를 제외해 유지하고, 그 파일에 `@<체크아웃 절대 경로>/dist/claude/CLAUDE.md` 한 줄을 추가해 생성된 지침을 불러옵니다. 체크아웃을 옮기면 이 줄을 직접 고칩니다. |
-| Codex | 전역 지침을 한 파일만 읽으므로 함께 쓸 수 없습니다. `AGENTS.override.md`가 있으면 그 파일, 없으면 `AGENTS.md`입니다. 유지와 교체 중 하나를 고르고 필요한 내용은 한 파일에 직접 옮겨 적습니다. |
+| Codex | 전역에서 `AGENTS.override.md`, `AGENTS.md` 순으로 처음 발견한 내용이 있는 파일 하나를 읽습니다. 기존 override 파일이 비어 있지 않으면 설치한 `AGENTS.md`가 적용되지 않습니다. 필요한 내용은 사용자 소유 파일 하나에 직접 합칩니다. |
 | Gemini CLI | `--exclude .gemini/GEMINI.md`로 기존 지침을 유지합니다. `dist/gemini/GEMINI.md`를 `~/.gemini/` 아래 빈 이름(예: `dotagents.md`)으로 복사하고, 기존 지침에 `@./dotagents.md`를 한 줄 추가합니다. 원본 갱신 후에는 사본도 갱신합니다. [Gemini CLI import 문법](https://geminicli.com/docs/reference/memport/) |
 
 두 지침이 서로 다른 말을 하면 호스트가 어느 쪽을 따를지 정해져 있지 않으므로 겹치는 내용은 한쪽에서 지웁니다. Claude Code의 Cowork 데스크톱 세션은 심볼릭 링크인 `~/.claude/CLAUDE.md`와 작업 디렉터리 밖을 가리키는 import를 읽지 않습니다. [Claude Code 메모리 문서](https://code.claude.com/docs/en/memory) · [Codex AGENTS.md 안내](https://developers.openai.com/codex/guides/agents-md)
@@ -128,15 +103,15 @@ make doctor
 | --- | --- |
 | 공통 규칙·호스트 지침 어댑터 수정 | `make build`로 생성본 갱신 |
 | 기존 스킬·훅 원본 수정 | 라이브 링크에 즉시 반영. 별도 빌드 불필요 |
-| 스킬 추가·제거, 설치 경로 변경 | 사용하는 방식으로 dry-run 후 재설치 |
-| 저장소 위치 이동 | 새 위치의 주 체크아웃에서 같은 방식으로 재설치 |
+| 스킬 추가·제거, 설치 경로 변경 | 미리보기 후 재설치 |
+| 저장소 위치 이동 | 새 위치의 주 체크아웃에서 재설치 |
 | managed 설정 예제 변경 | 사용자 설정에 필요한 항목만 수동 반영 |
 | managed에서 유지하기로 한 항목 변경 | `--exclude`·`--include`를 붙여 재설치. [유지할 항목 고르기](#유지할-항목-고르기) |
 | 전역 MCP 서버 선언 수정 | 재설치와 무관. [미리보기 후 적용](mcp-servers.md#미리보기와-적용) |
 
-managed 설치의 재설치에도 `--layout managed`를 명시합니다. `make install`은 legacy용이므로 기존 managed 설치 갱신에 사용하지 않습니다. 실제 홈에서 linked worktree나 다른 브랜치를 설치하려 하면 중단하고, dry-run에서는 경고만 표시합니다.
+재설치도 `make install-dry`로 미리 본 뒤 `make install`로 적용합니다. 실제 홈에서 linked worktree나 다른 브랜치를 설치하려 하면 중단하고, dry-run에서는 경고만 표시합니다.
 
-설치기는 연결할 원본 파일·디렉터리를 먼저 확인하고 기존 기록에 있는 관리 링크를 새 원본으로 갱신합니다. 기존 링크가 checkout 안을 가리켜도 기록이 없으면 충돌로 표시하며, `--force`로 교체하면 그 링크를 백업합니다. 설치 목록에서 빠진 항목은 이전 원본을 가리키는 링크만 정리하고 기록된 백업을 복원합니다. 이 정리 과정에서 사용자가 바꾸거나 지운 대상의 기록과 백업 경로는 이후에 복구할 수 있도록 유지합니다. 현재 설치 대상과의 충돌은 선택한 방식과 `--force` 여부에 따라 처리하며, managed에서 제외한 항목은 충돌로 보지 않습니다. 스킬 추가·제거의 원본 수정 절차는 [스킬 관리](../agents/skills/README.md)를 따릅니다.
+설치기는 연결할 원본 파일·디렉터리를 먼저 확인하고 기존 기록에 있는 관리 링크를 새 원본으로 갱신합니다. 기존 링크가 checkout 안을 가리켜도 기록이 없으면 충돌로 표시하며, `--force`로 교체하면 그 링크를 백업합니다. 설치 목록에서 빠진 항목은 이전 원본을 가리키는 링크만 정리하고 기록된 백업을 복원합니다. 이 정리 과정에서 사용자가 바꾸거나 지운 대상의 기록과 백업 경로는 이후에 복구할 수 있도록 유지합니다. 충돌한 호스트 지침과 스킬은 `--exclude`로 유지할 수 있습니다. 교체할 충돌은 `--force`로 백업합니다. 스킬 추가·제거의 원본 수정 절차는 [스킬 관리](../agents/skills/README.md)를 따릅니다.
 
 ## 제거
 
@@ -152,11 +127,15 @@ managed 설치의 재설치에도 `--layout managed`를 명시합니다. `make i
 ./tooling/scripts/uninstall.sh --project /path/to/project
 ```
 
-기록에 있고 현재도 같은 원본을 가리키는 링크만 제거합니다. 백업은 대상 경로가 비어 있을 때 복원합니다. 백업이 대상을 잃은 심볼릭 링크인 경우에도 링크를 복원합니다. 바뀌거나 사라진 대상은 기록과 함께 남겨 확인할 수 있게 합니다.
+설치와 제거 모두 `--global`과 `--project`를 함께 지정할 수 없습니다. 제거 미리보기는 삭제할 링크, 복원하거나 보관할 백업, 변경되어 건너뛸 대상을 구분해 보여 줍니다. 기록된 백업이 사라졌다면 적용 전에 원본을 확인하세요.
+
+기록에 있고 현재도 같은 원본을 가리키는 링크만 제거합니다. 백업은 대상 경로가 비어 있을 때 복원합니다. 백업이 대상을 잃은 심볼릭 링크인 경우에도 링크를 복원합니다. 바뀌거나 사라진 대상은 기록과 함께 남겨 확인할 수 있게 합니다. 백업 복원 명령이 실패하면 제거도 실패를 알리고 남은 대상을 기록합니다. 오류 원인을 해결한 뒤 같은 제거 명령을 다시 실행합니다.
+
+제거 중 `Removal interrupted`가 표시되면 같은 제거 명령을 다시 실행합니다. 이미 복원된 파일은 그대로 두고 기록에 남은 항목부터 처리합니다.
 
 managed 제거는 공유 디렉터리·외부 스킬·사용자 설정과 제외해 둔 항목을 남기고, 제외 기록은 함께 지웁니다. 생성해 둔 최소 훅 설정도 남으므로 dotagents 훅을 더 이상 쓰지 않으면 해당 등록만 직접 제거합니다. [제거 후 남는 항목](designs/install-layouts.md#이행과-제거)
 
-두 방식 모두 적용해 둔 전역 MCP 서버는 제거하지 않습니다. 함께 지우려면 체크아웃을 지우기 전에 [MCP 서버 제거](mcp-servers.md#제거)를 실행합니다.
+전역 MCP 서버에는 별도 적용 기록이 있습니다. 함께 지우려면 체크아웃을 지우기 전에 [MCP 서버 제거](mcp-servers.md#제거)를 실행합니다.
 
 ## 기록과 문제 확인
 
@@ -168,15 +147,18 @@ managed 제거는 공유 디렉터리·외부 스킬·사용자 설정과 제외
 
 | 증상 | 확인할 내용 |
 | --- | --- |
+| 설치 기록 없이 `~/.agents` 링크가 끊어짐 | 링크 목적지와 이전 백업을 확인하고, 설치 전에 공유 경로를 실제 디렉터리로 준비합니다. |
 | 링크 원본이 없거나 이동됨 | 체크아웃을 복원하거나 새 위치에서 재설치 |
-| 기존 파일·공유 디렉터리와 충돌 | dry-run에서 대상과 소유권 확인 후 설치 방식과 [항목별 유지·교체](#기존-전역-설정이-있을-때) 선택 |
+| `cannot acquire installation lock`이 표시됨 | 같은 설치 기록을 사용하는 다른 설치·제거가 끝난 뒤 다시 미리봅니다. 계속 실패하면 기록 디렉터리의 쓰기 권한과 [남은 잠금 확인 절차](designs/install-layouts.md#기록과-진단)를 확인합니다. |
+| 기존 파일·공유 디렉터리와 충돌 | dry-run에서 대상과 소유권 확인 후 [항목별 유지·교체](#기존-전역-설정이-있을-때) 선택 |
+| 제거 후 `final removal cleanup pending`이 표시됨 | 같은 홈에서 `./tooling/scripts/uninstall.sh --global`을 다시 실행해 남은 기록을 정리합니다. |
 | managed 기록 일부가 없거나 손상됨 | 설치 기록과 제외 기록을 대조해 복구합니다. 같은 경로가 두 기록에 모두 있으면 설치·제거가 중단됩니다. 이전 설치의 제외 기록만 남았고 새로 설치하려면 그 기록을 다른 위치에 보관한 뒤 다시 실행합니다. |
 | 링크는 정상이지만 훅이 실행되지 않음 | 호스트의 설정 로딩과 Codex 훅 신뢰 상태 확인 |
 
-설치 도중 일반 오류나 INT·TERM으로 중단되면 바뀐 링크·백업·설치 기록을 복구합니다. 복구에 실패하면 수동 처리에 필요한 경로를 남깁니다. SIGKILL·전원 차단과 제거 도중의 일괄 복구는 보장하지 않습니다. managed 설정 생성과 기록의 상세 실패 정책은 [설치 설계](designs/install-layouts.md)에 있습니다.
+설치 도중 일반 오류나 HUP·INT·TERM으로 중단되면 바뀐 링크·백업·설치 기록을 복구합니다. 복구에 실패하면 수동 처리에 필요한 경로를 남깁니다. SIGKILL·전원 차단과 제거 도중의 일괄 복구는 보장하지 않습니다. managed 설정 생성과 기록의 상세 실패 정책은 [설치 설계](designs/install-layouts.md)에 있습니다.
 
 ## 새 컴퓨터에서 복원
 
-저장소를 사용할 위치에 clone하고 [필요한 도구](#필요한-도구)를 준비합니다. 개인 백업에서 Claude·Codex 설정을 복원할 경우 설치 전에 복원하고 [managed 설치](#managed-설치)의 미리보기, 설치, 진단 순서를 따릅니다. 이전 컴퓨터에서 저장소의 호스트 설정 전체를 사용했고 그대로 복원하려면 [legacy 설치](#legacy-설치)를 선택합니다.
+저장소를 사용할 위치에 clone하고 [필요한 도구](#필요한-도구)를 준비합니다. 개인 백업에서 Claude·Codex 설정을 복원할 경우 설치 전에 복원하고 [managed 설치](#managed-설치)의 미리보기, 설치, 진단 순서를 따릅니다.
 
 로그인·인증값은 새 컴퓨터에서 별도로 준비합니다. 유지하기로 한 항목의 선택은 기기마다 기록하므로 새 컴퓨터에서 다시 지정합니다. [외부 스킬](external-skills.md), [전역 MCP 서버](mcp-servers.md), [개발 환경 프로필](../environment/README.md)은 각각 선택해 적용합니다. 전체 검증은 [유지보수 안내](../tooling/README.md#검증)를 따릅니다.

@@ -41,6 +41,8 @@ if os.environ.get("STUB_FAIL_AT") == str(len(calls) + 1):
     sys.exit("stub: injected host failure")
 time.sleep(float(os.environ.get("STUB_SLEEP") or 0))
 chosen = os.environ.get("CLAUDE_CONFIG_DIR")
+if chosen:
+    chosen = os.path.normpath(chosen)
 legacy = Path(chosen or Path(os.environ["HOME"]) / ".claude") / ".config.json"
 default = legacy if legacy.exists() else Path(chosen or os.environ["HOME"]) / ".claude.json"
 config = Path(os.environ.get("STUB_CONFIG") or default)
@@ -198,6 +200,7 @@ with tempfile.TemporaryDirectory(prefix='dotagents-mcp-test-') as directory:
     assert 'alpha\tclaude\talpha-server serve\t-\thttps://example.test/alpha\n' in run(strict, 'list')
     for arguments in (['list', '--host', 'claude'], ['list', '--apply'], ['status', '--host', 'claude', '--apply'],
                       ['status'], ['sync'], ['remove'], ['sync', '--host', 'codex'],
+                      ['sync', '--host', 'claude', '--a'], ['sync', '--host', 'claude', '--appl'],
                       ['sync', '--host', 'claude', '--apply', '--dry-run']):
         run(strict, *arguments, ok=False)
     assert not calls(strict) and not strict.state.exists() and not strict.config.exists()
@@ -562,23 +565,48 @@ with tempfile.TemporaryDirectory(prefix='dotagents-mcp-test-') as directory:
     assert 'alpha' in applied(reshaped) and not reshaped.state.exists() and not reshaped.lock.exists()
     assert 'sync is blocked by alpha' in run(reshaped, 'sync', '--host', 'claude', ok=False)
 
-    print('scenario: SIGHUP at lock acquisition releases the lock before any host change')
-    interrupted = machine('interrupted-acquisition')
-    interrupt_at_lock = '''import os, runpy, signal, sys
+    def apply_at_lock(box, **extra):
+        probe = '''import os, runpy, signal, sys
 from pathlib import Path
 mkdir = Path.mkdir
-def interrupt(path, *args, **kwargs):
+def at_lock(path, *args, **kwargs):
     mkdir(path, *args, **kwargs)
     if path.name == ".mcp-servers.lock":
-        os.kill(os.getpid(), signal.SIGHUP)
-Path.mkdir = interrupt
+        if "STUB_REGISTRY" in os.environ:
+            Path(os.environ["DOTAGENTS_MCP_FILE"]).write_text(os.environ["STUB_REGISTRY"])
+        elif "STUB_SWITCH" in os.environ:
+            legacy = Path(os.environ["DOTAGENTS_HOME"]) / ".claude/.config.json"
+            legacy.parent.mkdir()
+            legacy.write_text("{}")
+        else:
+            os.kill(os.getpid(), signal.SIGHUP)
+Path.mkdir = at_lock
 sys.argv = sys.argv[1:]
 runpy.run_path(sys.argv[0], run_name="__main__")
 '''
-    result = subprocess.run(['python3', '-c', interrupt_at_lock, str(SCRIPT), 'sync', '--host', 'claude', '--apply'],
-                            capture_output=True, text=True, env=interrupted.env)
+        return subprocess.run(['python3', '-c', probe, str(SCRIPT), 'sync', '--host', 'claude', '--apply'],
+                              capture_output=True, text=True, env=dict(box.env, **extra))
+
+    print('scenario: SIGHUP at lock acquisition releases the lock before any host change')
+    interrupted = machine('interrupted-acquisition')
+    result = apply_at_lock(interrupted)
     assert result.returncode == 1 and result.stderr == 'error: terminated\n', result.stderr
     assert not interrupted.lock.exists() and not interrupted.state.exists() and not calls(interrupted)
+
+    print('scenario: apply refuses a changed plan or profile at lock acquisition')
+    stale = machine('stale', {'alpha': entry('alpha')})
+    run(stale, 'sync', '--host', 'claude', '--apply')
+    before = snapshot(stale)
+    for replacement in ('', server('alpha') + server('beta', args=['other'])):
+        registry(server('alpha'), server('beta'))
+        result = apply_at_lock(stale, STUB_REGISTRY='schema_version = 1\n' + replacement)
+        assert result.returncode == 1 and 'plan: add beta' in result.stdout and 'plan changed' in result.stderr
+        assert before == snapshot(stale)
+    registry(server('alpha'))
+    switched = machine('switch-before-record', {'alpha': entry('alpha')})
+    result = apply_at_lock(switched, STUB_SWITCH='1')
+    assert result.returncode == 1 and 'plan: record alpha' in result.stdout and 'config changed' in result.stderr
+    assert not switched.state.exists() and not switched.lock.exists() and not calls(switched)
 
     print('scenario: a stop request waits for the host command in flight, and a hung one is ended')
     registry(server('alpha'), server('beta'))
@@ -594,25 +622,23 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     assert process.returncode == 1 and 'applied: add alpha' in output and 'error: terminated' in output, output
     assert 'applied: add beta' not in output and 'Traceback' not in output and len(calls(paused)) == 1
     assert set(applied(paused)) == set(recorded(paused)) == {'alpha'} and not paused.lock.exists()
-    # Outside a host command the request ends the run at once. The host config is
-    # a pipe here, so the command is known to be waiting on it when the signal
-    # lands. Closing the pipe then releases a read that had not begun yet; the
-    # pending request is handled as soon as that read returns.
-    stalled = machine('stalled')
-    os.mkfifo(stalled.config)
-    process = subprocess.Popen([str(CLI), 'sync', '--host', 'claude', '--apply'], stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, text=True, env=stalled.env)
-    writer, deadline = None, time.monotonic() + 30
-    while writer is None and process.poll() is None and time.monotonic() < deadline:
-        try:
-            writer = os.open(stalled.config, os.O_WRONLY | os.O_NONBLOCK)  # fails until the command reads
-        except OSError:
-            time.sleep(0.05)
-    assert writer is not None, 'the command never read the host config'
-    process.send_signal(signal.SIGTERM)
-    os.close(writer)
-    output, _ = process.communicate(timeout=60)
-    assert process.returncode == 1 and output == 'error: terminated\n', output
+    # A stop request while reading the config ends the run immediately.
+    stalled = machine('stalled', {})
+    probe = r'''
+import os, runpy, signal, sys
+from pathlib import Path
+read = Path.read_bytes
+def stop_at_config(path):
+    if path.name == ".claude.json":
+        os.kill(os.getpid(), signal.SIGTERM)
+    return read(path)
+Path.read_bytes = stop_at_config
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+'''
+    result = subprocess.run(['python3', '-c', probe, str(SCRIPT), 'sync', '--host', 'claude', '--apply'],
+                            capture_output=True, text=True, env=stalled.env, timeout=30)
+    assert result.returncode == 1 and not result.stdout and result.stderr == 'error: terminated\n', result
     assert not calls(stalled) and not stalled.state.exists() and not stalled.lock.exists()
     hung = machine('hung')
     probe = ('import sys\nsys.path.insert(0, sys.argv[1])\nimport mcp_servers\nmcp_servers.HOST_TIMEOUT = 0.5\n'
@@ -638,6 +664,18 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     for arguments in (['status', '--host', 'claude'], ['sync', '--host', 'claude', '--apply'], ['remove', '--host', 'claude', '--apply']):
         assert 'the apply record belongs to' in run(relocated, *arguments, ok=False)
     assert before == snapshot(relocated) and len(calls(relocated)) == 1
+    redirected = machine('redirected', {'alpha': entry('alpha')})
+    run(redirected, 'sync', '--host', 'claude', '--apply')
+    original = redirected.base / 'original.json'
+    redirected.config.rename(original)
+    other_profile = redirected.base / 'other-profile.json'
+    other_profile.write_bytes(original.read_bytes())
+    redirected.config.symlink_to(other_profile)
+    before = snapshot(redirected)
+    for action in ('status', 'sync', 'remove'):
+        flags = [] if action == 'status' else ['--apply']
+        assert 'the apply record belongs to' in run(redirected, action, '--host', 'claude', *flags, ok=False)
+    assert before == snapshot(redirected) and not calls(redirected)
     plain = machine('plain', {'alpha': entry('alpha')})
     (plain.home / '.claude').mkdir()
     (plain.home / '.claude/.claude.json').write_text('{}')
@@ -651,6 +689,19 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     assert 'left untouched: kept' in output and 'stale' not in output
     assert set(applied(aged, old)) == {'alpha', 'kept'} and set(applied(aged)) == {'stale'}
     assert json.loads(aged.state.read_text())['hosts']['claude']['config'] == str(old)
+    # The CLI normalizes the config directory before probing .config.json.
+    # Resolving the symlink first would inspect .claude.json and remove the
+    # unrelated server in .config.json.
+    alias = machine('alias', {'alpha': entry('alpha')})
+    (alias.home / 'nested/dir').mkdir(parents=True)
+    (alias.home / 'link').symlink_to('nested/dir')
+    old_profile = alias.home / '.config.json'
+    old_profile.write_text(json.dumps({'mcpServers': {'alpha': {'command': 'keep'}}}))
+    location = str(alias.home / 'link/..')
+    before = snapshot(alias)
+    output = run(alias, 'sync', '--host', 'claude', '--apply', ok=False, CLAUDE_CONFIG_DIR=location)
+    assert f'config: {old_profile}' in output and 'conflict: alpha' in output
+    assert before == snapshot(alias) and not calls(alias)
     blank = machine('blank')
     (blank.home / '.claude').mkdir()
     (blank.home / '.claude/.config.json').write_text('')
@@ -662,6 +713,15 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     assert set(applied(aged, old)) == {'alpha', 'kept'} and len(calls(aged)) == 1
 
     print('scenario: a missing host CLI, a held lock and damaged state fail before any change')
+    unreadable = machine('unreadable-state')
+    unreadable.state.parent.parent.mkdir()
+    unreadable.state.parent.write_text('not a directory')
+    before = snapshot(unreadable)
+    for action in ('status', 'remove', 'sync'):
+        flags = [] if action == 'status' else ['--apply']
+        output = run(unreadable, action, '--host', 'claude', *flags, ok=False)
+        assert 'error:' in output and 'skip:' not in output and before == snapshot(unreadable)
+
     absent = machine('absent')
     assert 'Claude Code CLI was not found' in run(absent, 'sync', '--host', 'claude', '--apply', ok=False, CLAUDE_BIN=str(root / 'missing-claude'))
     assert not absent.state.exists() and not absent.config.exists()
@@ -673,16 +733,33 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     assert 'no readable mcpServers object' in run(absent, 'sync', '--host', 'claude', '--apply', ok=False)
     absent.config.write_text('not json')
     assert 'host config is not valid JSON' in run(absent, 'sync', '--host', 'claude', '--apply', ok=False)
+    absent.config.write_text('{"mcpServers":{"alpha":{"command":"do-not-print"}},"mcpServers":{}}')
+    output = run(absent, 'sync', '--host', 'claude', '--apply', ok=False)
+    assert 'host config is not valid JSON' in output and 'do-not-print' not in output
     absent.config.unlink()
-    for damaged in ('not json', '{"version": 2, "hosts": {}}', '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {"alpha": {"command": "x"}}}}}',
-                    '{"version": 1, "hosts": {"codex": {"config": "x", "servers": {}}}}',
-                    '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {}}}}',
-                    '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {}, "excluded": []}}}',
-                    '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {}, "excluded": "alpha"}}}',
-                    '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {}, "excluded": ["alpha", "alpha"]}}}',
-                    '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {}, "excluded": ["Not_An_ID"]}}}',
-                    '{"version": 1, "hosts": {"claude": {"config": "x", "servers": [], "excluded": ["alpha"]}}}',
-                    '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {}, "excluded": ["alpha"], "kept": []}}}'):
+    os.mkfifo(absent.config)
+    result = subprocess.run([str(CLI), 'sync', '--host', 'claude', '--apply'], capture_output=True,
+                            text=True, env=absent.env, timeout=10)
+    assert result.returncode == 1 and 'host config must be a regular file' in result.stderr, result
+    absent.config.unlink()
+
+    def record(version=1, host='claude', **changes):
+        fields = dict(config=str(absent.config), servers={}, excluded=['alpha'])
+        fields.update(changes)
+        return json.dumps({'version': version, 'hosts': {host: fields}})
+
+    def definition(**changes):
+        fields = dict(command='beta-server', args=['serve'], env=[])
+        fields.update(changes)
+        return record(servers={'beta': fields})
+
+    for damaged in ('not json', '{"version": 1, "hosts": {}}', record(2), record(True), record(1.0),
+                    record(host='codex'), record(config='relative'), record(servers={'alpha': {'command': 'x'}}),
+                    record().replace(', "excluded": ["alpha"]', ''), record(excluded=[]), record(excluded='alpha'),
+                    record(excluded=['alpha', 'alpha']), record(excluded=['Not_An_ID']), record(servers=[]), record(kept=[]),
+                    record().replace('"excluded":', '"excluded": ["beta"], "excluded":'),
+                    definition(command=''), definition(command=' beta-server'), definition(command='beta\nserver'),
+                    definition(env=['KEY', 'KEY']), definition(env=['B', 'A'])):
         absent.state.write_text(damaged)
         for arguments in (['status', '--host', 'claude'], ['sync', '--host', 'claude', '--apply'], ['remove', '--host', 'claude', '--apply']):
             assert 'invalid MCP apply record' in run(absent, *arguments, ok=False)

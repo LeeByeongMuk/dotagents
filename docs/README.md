@@ -30,7 +30,7 @@
 
 ## 설계와 결정
 
-- [전역 설치 레이아웃과 소유권](designs/install-layouts.md): legacy·managed의 경로, 설정, 기록과 이행 계약
+- [전역 설치 레이아웃과 소유권](designs/install-layouts.md): 전역 설치 경로, 사용자 설정과 이전 설치에서의 전환
 - [제품 개발 워크플로우 설계](designs/product-development-workflow.md)
 - [선택 환경 프로필 설계와 배포 비교](designs/environment-profile.md)
 - [설계 결정 목록](decisions/README.md)
@@ -39,6 +39,7 @@
 
 평가 결과는 문서에 적힌 시점과 조건의 관찰입니다. 재실행 방법은 각 [평가 도구 안내](../tooling/README.md#평가)에 있습니다.
 
+- [FSD 리팩터링 스킬 언어 비교](evals/fsd-refactor-language.md)
 - [커밋 규칙 압축 평가](evals/commit-message-rule-compression.md)
 - [제품 워크플로우 모델 행동 평가](evals/product-development-workflow-model-behavior.md)
 - [제품 워크플로우 Model Fit 평가](evals/product-development-workflow-model-fit.md)

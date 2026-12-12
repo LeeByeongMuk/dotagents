@@ -7,7 +7,7 @@ source "$SCRIPT_DIR/lib/install-layout.sh"
 source "$SCRIPT_DIR/lib/paths.sh"
 
 DRY_RUN=0
-MODE="global"
+MODE=""
 PROJECT_DIR=""
 
 usage() {
@@ -22,8 +22,12 @@ fail() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
-    --global) MODE="global" ;;
+    --global)
+      [[ "$MODE" != project ]] || fail "--global and --project cannot be combined"
+      MODE="global"
+      ;;
     --project)
+      [[ "$MODE" != global ]] || fail "--global and --project cannot be combined"
       [[ $# -ge 2 ]] || fail "--project requires a path"
       MODE="project"
       PROJECT_DIR="$2"
@@ -34,6 +38,7 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
+MODE="${MODE:-global}"
 
 if [[ "$MODE" == "global" ]]; then
   target_root="${DOTAGENTS_HOME:-$HOME}"
@@ -47,15 +52,44 @@ else
 fi
 
 metadata="${manifest}.meta.tsv"
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  if [[ ! -e "${manifest%/*}" ]]; then
+    echo "Nothing to remove: install manifest not found."
+    exit 0
+  fi
+  acquire_install_lock "$manifest"
+fi
+# After the last link and exclusion are settled, the ledger itself becomes
+# the completion marker. It survives until the final sidecar is gone, so a
+# retry after either unlink can finish without revisiting any user targets.
+finish_removal() {
+  if [[ -e "$metadata" || -L "$metadata" ]]; then
+    [[ -f "$metadata" && ! -L "$metadata" ]] || fail "expected a regular metadata file: $metadata"
+    unlink "$metadata"
+  fi
+  unlink "$manifest"
+  remove_empty_state_dir="${manifest%/*}"
+  echo "User-owned settings seeds and shared directories were preserved; remove the hook registration manually if no longer needed."
+}
+
+if [[ "$MODE" == global && -f "$manifest" && ! -L "$manifest" ]] &&
+    printf '%s\n' "$REMOVAL_HEADER" "$target_root" | cmp -s - "$manifest"; then
+  [[ ! -e "${manifest}.excluded.tsv" && ! -L "${manifest}.excluded.tsv" ]] || fail "unexpected exclusion record during final cleanup"
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo "Dry run: would finish removing installation records in $(dirname "$manifest")."
+  else
+    finish_removal
+  fi
+  exit 0
+fi
 read_install_layout "$manifest" "$target_root" "$MODE" || fail "invalid installation metadata; restore it before removal"
 if [[ "$recorded_layout" == managed ]]; then
   read_install_exclusions "$manifest" "$target_root" >/dev/null || fail "review the exclusion record before removal"
 fi
-records="$(install_records "$manifest" "$MODE" "$target_root")" || fail "invalid project installation paths in $manifest"
 if [[ -f "$manifest" ]]; then
-  previous_legacy_repo=""
-  if [[ "$recorded_layout" == legacy ]]; then
-    previous_legacy_repo="$(legacy_recorded_repository "$records" "$target_root")"
+  previous_repo=""
+  if [[ "$recorded_layout" != managed ]]; then
+    previous_repo="$(root_link_repository "$recorded_entries" "$target_root")"
   fi
   while IFS=$'\t' read -r target _ _; do
     [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
@@ -65,9 +99,9 @@ if [[ -f "$manifest" ]]; then
     if [[ "$recorded_layout" == managed ]]; then
       managed_target_parent "$target_root" "$target" || fail "unsafe managed removal target: $target"
     else
-      legacy_target_parent "$target_root" "$target" "$REPO_ROOT" "$previous_legacy_repo" || fail "unsafe legacy removal target: $target; check for a parent through .agents or a source checkout"
+      root_link_target_parent "$target_root" "$target" "$REPO_ROOT" "$previous_repo" || fail "unsafe removal target: $target; check for a parent through .agents or a source checkout"
     fi
-  done <<< "$records"
+  done <<< "$recorded_entries"
 fi
 
 echo "Mode: $MODE"
@@ -80,54 +114,90 @@ fi
 echo "Recorded targets:"
 while IFS=$'\t' read -r target source backup; do
   [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
-  echo "  $target"
-done <<< "$records"
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    preview_link_removal "$target" "$source" "$backup"
+  else
+    echo "  $target"
+  fi
+done <<< "$recorded_entries"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "Dry run: no changes made."
   exit 0
 fi
 
-remaining="${manifest}.remaining.$$"
-: > "$remaining"
+# Finish the current row and save all untouched rows before honoring a stop.
+# A missing target on a later run cannot prove that we unlinked it ourselves.
+stop_status=0
+trap 'stop_status=129' HUP
+trap 'stop_status=130' INT
+trap 'stop_status=143' TERM
+remaining="$(mktemp "${manifest}.remaining.XXXXXX")"
 if [[ "$recorded_layout" == managed ]]; then
   printf '%s\n' "$MANAGED_LEDGER_HEADER" > "$remaining"
 fi
+# A failed restore must leave the original owned link available for retry.
+remove_link() {
+  local target="$1" source="$2" backup="$3"
+  finish_file_operation unlink "$target" || return 1
+  if [[ "$backup" == "-" || ( ! -e "$backup" && ! -L "$backup" ) ]]; then
+    return 0
+  fi
+  if [[ -e "$target" || -L "$target" ]]; then
+    echo "Target changed during removal; preserved backup at $backup" >&2
+    return 1
+  fi
+  if finish_file_operation mv "$backup" "$target"; then
+    echo "Restored backup: $target"
+    return 0
+  fi
+  if [[ ! -e "$target" && ! -L "$target" ]]; then
+    finish_file_operation ln -s "$source" "$target" || echo "Could not restore the owned link at $target; original backup is at $backup" >&2
+  fi
+  return 1
+}
+
+removal_failed=0
+has_remaining=0
 while IFS=$'\t' read -r target source backup; do
   [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
-  if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
-    unlink "$target"
-    if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) && ! -e "$target" && ! -L "$target" ]]; then
-      mv "$backup" "$target"
-      echo "Restored backup: $target"
+  if [[ "$removal_failed" -eq 0 && "$stop_status" -eq 0 ]]; then
+    if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
+      if remove_link "$target" "$source" "$backup"; then continue; fi
+      removal_failed=1
+    else
+      echo "Skipped modified or missing target: $target" >&2
     fi
-  else
-    echo "Skipped modified or missing target: $target" >&2
-    write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" >> "$remaining"
   fi
-done <<< "$records"
+  write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" >> "$remaining"
+  has_remaining=1
+done <<< "$recorded_entries"
 
-if [[ -s "$remaining" ]] && { [[ "$recorded_layout" != managed ]] || grep -Fvxq -- "$MANAGED_LEDGER_HEADER" "$remaining"; }; then
-  mv "$remaining" "$manifest"
+# Publish the remaining rows even when none are left. A failed final unlink
+# can then be retried without inspecting user files that were already restored.
+finish_file_operation mv "$remaining" "$manifest"
+if [[ "$stop_status" -ne 0 ]]; then
+  echo "Removal interrupted; rerun uninstall to finish using $manifest" >&2
+  exit "$stop_status"
+fi
+if [[ "$has_remaining" -eq 1 ]]; then
+  [[ "$removal_failed" -eq 0 ]] || fail "removal stopped; remaining targets are recorded in $manifest for retry"
   echo "Some entries were preserved; see $manifest" >&2
 else
   if [[ "$recorded_layout" == managed ]]; then
-    # All links are settled. If deleting the sidecar fails, a retry must
-    # resume cleanup without treating restored user files as modified links.
-    mv "$remaining" "$manifest"
     if [[ -e "${manifest}.excluded.tsv" || -L "${manifest}.excluded.tsv" ]]; then
       unlink "${manifest}.excluded.tsv"
     fi
-    unlink "$manifest"
-    unlink "$metadata"
-    echo "User-owned settings seeds and shared directories were preserved; remove the hook registration manually if no longer needed."
+    printf '%s\n' "$REMOVAL_HEADER" "$target_root" > "$remaining"
+    finish_file_operation mv "$remaining" "$manifest"
+    finish_removal
   else
-    unlink "$remaining"
     unlink "$manifest"
   fi
   manifest_dir="$(dirname "$manifest")"
-  if [[ "$MODE" == "global" && "$manifest_dir" == */dotagents ]]; then
-    rmdir "$manifest_dir" 2>/dev/null || true
+  if [[ "$recorded_layout" != managed && "$MODE" == "global" && "$manifest_dir" == */dotagents ]]; then
+    remove_empty_state_dir="$manifest_dir"
   fi
 fi
+if [[ "$stop_status" -ne 0 ]]; then exit "$stop_status"; fi
 echo "Uninstall complete."

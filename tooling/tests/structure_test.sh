@@ -35,6 +35,21 @@ grep -Fq 'source_root = "agents"' "$REPO_ROOT/dotagents.toml" || fail "dotagents
 grep -Fq 'tooling_root = "tooling"' "$REPO_ROOT/dotagents.toml" || fail "dotagents tooling root is not tooling"
 grep -Fq 'output_root = "dist"' "$REPO_ROOT/dotagents.toml" || fail "dotagents output root is not dist"
 
+# Parse only the tracked examples. Never inspect the caller's Codex home.
+python3 - "$REPO_ROOT/agents/adapters/codex" <<'PY'
+from pathlib import Path
+import sys
+import tomllib
+
+root = Path(sys.argv[1])
+base = tomllib.loads((root / "config.example.toml").read_text(encoding="utf-8"))
+quick = tomllib.loads((root / "quick.config.example.toml").read_text(encoding="utf-8"))
+if base.get("model") != "gpt-6.3-astra" or base.get("model_reasoning_effort") != "ultra":
+    sys.exit("test failed: unexpected Codex model or reasoning default")
+if quick != {"model_reasoning_effort": "medium"}:
+    sys.exit("test failed: the quick profile must change only the reasoning effort to medium")
+PY
+
 "$REPO_ROOT/tooling/scripts/check-owned-skills.sh" "$REPO_ROOT/agents"
 
 workflow_alias="$REPO_ROOT/agents/skills/product-development-workflow"
