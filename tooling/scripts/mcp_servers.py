@@ -14,6 +14,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import tomllib
 from types import SimpleNamespace
@@ -97,6 +98,10 @@ def strings(value, valid):
     return isinstance(value, list) and all(isinstance(item, str) and valid(item) for item in value)
 
 
+def required_text(value):
+    return isinstance(value, str) and bool(value) and value == value.strip() and plain(value)
+
+
 def declared(path):
     require(path.is_file() and not path.is_symlink(), "MCP registry is missing or linked: " + str(path))
     with path.open("rb") as stream:
@@ -112,9 +117,7 @@ def declared(path):
         require(strings(hosts, HOSTS.__contains__) and hosts and len(set(hosts)) == len(hosts),
                 f"MCP server {name} must list supported hosts ({', '.join(HOSTS)})")
         for field in ("source", "license", "command"):
-            value = entry.get(field)
-            require(isinstance(value, str) and value and value == value.strip() and plain(value),
-                    f"MCP server {name} needs a {field}")
+            require(required_text(entry.get(field)), f"MCP server {name} needs a {field}")
         require(re.fullmatch(r"https://\S+", entry["source"]), f"MCP server {name} source must be an HTTPS URL")
         require(strings(entry.get("args", []), plain), f"MCP server {name} args must be a list of strings")
         # Names only: a value could be a secret and has no place in the registry.
@@ -129,8 +132,8 @@ def definition(entry):
 
 def is_definition(value):
     return (isinstance(value, dict) and set(value) == {"command", "args", "env"}
-            and isinstance(value["command"], str) and strings(value["args"], plain)
-            and strings(value["env"], ENV_NAME.fullmatch))
+            and required_text(value["command"]) and strings(value["args"], plain)
+            and strings(value["env"], ENV_NAME.fullmatch) and value["env"] == sorted(set(value["env"])))
 
 
 def host_entry(server):
@@ -152,16 +155,32 @@ def observed(entry):
     return {"command": command, "args": args, "env": sorted(env)}
 
 
-def load_state(path):
-    if not os.path.lexists(path):
-        return {"version": 1, "hosts": {}}
-    require(path.is_file() and not path.is_symlink(), "MCP apply record must be a regular file: " + str(path))
+def regular_file_exists(path, label, *, follow_symlinks=True):
+    # Never mistake an inaccessible file for a missing one and forget ownership.
     try:
-        state = json.loads(path.read_bytes())
+        mode = path.stat(follow_symlinks=follow_symlinks).st_mode
+    except FileNotFoundError:
+        return False
+    require(stat.S_ISREG(mode), f"{label} must be a regular file: {path}")
+    return True
+
+
+def unique_fields(pairs):
+    # A repeated key could hide a user server or silently replace an exclusion.
+    result = dict(pairs)
+    require(len(result) == len(pairs), "duplicate JSON field")
+    return result
+
+
+def load_state(path):
+    if not regular_file_exists(path, "MCP apply record", follow_symlinks=False):
+        return {"version": 1, "hosts": {}}
+    try:
+        state = json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
         version = state["version"]
-        valid = type(version) is int and version == 1 and set(state) == {"version", "hosts"} and all(
+        valid = type(version) is int and version == 1 and set(state) == {"version", "hosts"} and state["hosts"] and all(
             host in HOSTS and {"config", "servers"} <= set(record) <= {"config", "servers", "excluded"}
-            and isinstance(record["config"], str)
+            and isinstance(record["config"], str) and Path(record["config"]).is_absolute()
             # A host is recorded for the servers applied to it, for the servers
             # this machine chose to leave alone, or for both.
             and (record["servers"] or "excluded" in record)
@@ -177,20 +196,23 @@ def load_state(path):
 
 def host_config(home):
     """The file the Claude CLI keeps user-scope servers in, as observed on 2.1.336."""
+    # Claude normalizes ".." before testing for a legacy config. A symlink
+    # followed by ".." otherwise tests one directory and writes to another.
     chosen = os.environ.get("CLAUDE_CONFIG_DIR")
-    legacy = Path(chosen or home / ".claude") / ".config.json"
+    base = Path(os.path.abspath(chosen or home))
+    legacy = (base if chosen else base / ".claude") / ".config.json"
     # A legacy config takes over from .claude.json as soon as it exists, even empty.
-    return Path(os.path.abspath(legacy if legacy.exists() else Path(chosen or home) / ".claude.json"))
+    return legacy if regular_file_exists(legacy, "host config") else base / ".claude.json"
 
 
 def host_servers(config):
-    if not os.path.lexists(config):
+    if not regular_file_exists(config, "host config"):
         return {}
     content = config.read_bytes()
     if not content.strip():
-        return {}  # the host starts an empty config file from its defaults
+        return {}  # 2.1.336 starts an empty config file from its defaults
     try:
-        data = json.loads(content)
+        data = json.loads(content, object_pairs_hook=unique_fields)
     except ValueError:
         raise ValueError("host config is not valid JSON: " + str(config)) from None
     servers = data.get("mcpServers", {}) if isinstance(data, dict) else None
@@ -229,10 +251,14 @@ def blocked(conflicts):
             "yours first (claude mcp remove -s user NAME)")
 
 
-def host_cli(home, config, verb, name, *extra):
+def check_config(home, config):
     selected = host_config(home).resolve()
     require(selected == config, f"the Claude config changed from {config} to {selected} during this run; "
             "rerun to review the selected config")
+
+
+def host_cli(home, config, verb, name, *extra):
+    check_config(home, config)
     command = [os.environ.get("CLAUDE_BIN") or "claude", "mcp", verb, "-s", "user", name, *extra]
     environment = dict(os.environ)
     if os.environ.get("DOTAGENTS_HOME"):
@@ -250,7 +276,7 @@ def host_cli(home, config, verb, name, *extra):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("action", choices=("list", "status", "sync", "remove"))
     parser.add_argument("--host", choices=HOSTS)
     parser.add_argument("--exclude", action="append", default=[], metavar="ID",
@@ -353,7 +379,6 @@ def main():
                 print(f"note: another Claude config exists at {other}; sessions that select it read their own MCP servers")
 
     def apply_changes():
-        nonlocal state, servers, desired, actual, steps, conflicts, choice
         lock = state_path.parent / ".mcp-servers.lock"
         state_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -382,9 +407,13 @@ def main():
         unseen = f"the host CLI succeeded but {config} does not show the change; check CLAUDE_CONFIG_DIR"
         try:
             with mutation_lock(lock):
-                # The preview ran without the lock; act only on what is true now.
-                state, servers, desired, actual, steps, conflicts, choice = survey()
-                require(not conflicts, blocked(conflicts))
+                # The preview ran without the lock. Do not silently substitute a
+                # different plan, even if the new plan would be conflict-free.
+                check_config(home, config)
+                current, _, wanted, _, planned, clashes, _ = survey()
+                require(not clashes, blocked(clashes))
+                require(current == state and wanted == desired and planned == steps,
+                        "the MCP plan changed while acquiring the lock; rerun to review it")
                 # This machine's exclusions are recorded before any host command,
                 # so a later failure does not lose the choice. Additions go next.
                 # They cannot lose anything, so a CLI that writes to another
