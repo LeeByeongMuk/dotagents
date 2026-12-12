@@ -61,6 +61,7 @@ resolve_eval_output
 [[ ! -e "$OUTPUT_FILE" ]] || fail "output already exists: $OUTPUT_FILE"
 
 command -v "$PROVIDER" >/dev/null || fail "$PROVIDER CLI is not installed"
+command -v perl >/dev/null || fail "perl is required for safe output cleanup"
 
 if [[ -z "$ENTRY_FILE" ]]; then
   if [[ "$PROVIDER" == "codex" ]]; then ENTRY_FILE="$REPO_ROOT/dist/codex/AGENTS.md"
@@ -69,7 +70,24 @@ fi
 [[ -f "$ENTRY_FILE" ]] || fail "missing entry point: $ENTRY_FILE"
 
 TEMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/dotagents-commit-eval.XXXXXX")"
-trap 'rm -r "$TEMP_ROOT"' EXIT
+output_claimed=0
+cleanup() {
+  local status=$?
+  if [[ "$status" -ne 0 && "$output_claimed" -eq 1 ]]; then
+    # Release only our empty reservation. The name may have been replaced
+    # while the provider ran, and completed cases must survive a later error.
+    perl -e '
+      my @file = stat(STDOUT);
+      exit 0 unless @file && -f _ && -z _ && $file[3] == 1;
+      my @path = lstat($ARGV[0]);
+      exit 0 unless @path && -f _ && -z _ && $path[3] == 1
+        && $file[0] == $path[0] && $file[1] == $path[1];
+      unlink($ARGV[0]) or die "could not release empty output: $!\n";
+    ' "$OUTPUT_FILE" >&3 || true
+  fi
+  rm -r "$TEMP_ROOT"
+}
+trap cleanup EXIT
 cp "$ENTRY_FILE" "$TEMP_ROOT/entry.md"
 ENTRY_SHA256="$(sha256_file "$TEMP_ROOT/entry.md")"
 
@@ -87,14 +105,14 @@ run_codex() {
     --config 'agents.enabled=false' --config 'apps._default.enabled=false' \
     --config "model_reasoning_effort=\"$EFFORT\"" --config 'web_search="disabled"' \
     --output-schema "$SCHEMA_FILE" --output-last-message "$2" \
-    --json - < "$1" > "$3"
+    --json - < "$1" > "$3" 3>&-
   jq -e . "$2" >/dev/null
 }
 
 run_claude() {
   env -u CLAUDECODE claude --print --model "$MODEL" --effort "$EFFORT" --safe-mode --tools "" \
     --no-session-persistence --output-format json \
-    --json-schema "$(jq -c 'del(."$schema")' "$SCHEMA_FILE")" < "$1" > "$3"
+    --json-schema "$(jq -c 'del(."$schema")' "$SCHEMA_FILE")" < "$1" > "$3" 3>&-
   jq -e '.structured_output // (.result | fromjson)' "$3" > "$2"
 }
 
@@ -102,6 +120,7 @@ run_claude() {
 # run using the same destination must not mix its cases with ours.
 set -C
 exec 3> "$OUTPUT_FILE"
+output_claimed=1
 set +C
 
 while IFS= read -r case_json; do
@@ -124,8 +143,8 @@ while IFS= read -r case_json; do
   } > "$prompt_file"
 
   started_at="$(date +%s)"
-  if [[ "$PROVIDER" == "codex" ]]; then run_codex "$prompt_file" "$answer_file" "$raw_file" 3>&-
-  else run_claude "$prompt_file" "$answer_file" "$raw_file" 3>&-; fi
+  if [[ "$PROVIDER" == "codex" ]]; then run_codex "$prompt_file" "$answer_file" "$raw_file"
+  else run_claude "$prompt_file" "$answer_file" "$raw_file"; fi
   finished_at="$(date +%s)"
 
   jq -r '.message' "$answer_file" > "$message_file"

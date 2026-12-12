@@ -7,9 +7,17 @@ trap 'rm -r "$scratch"' EXIT
 
 cat > "$scratch/claude" <<'MOCK'
 #!/usr/bin/env bash
+set -eu
+case "${FIXTURE_FAILURE:-}" in
+  first) exit 42 ;;
+  replace) mv "$FIXTURE_OUTPUT" "$FIXTURE_OUTPUT.old"; : > "$FIXTURE_OUTPUT"; exit 42 ;;
+  link) ln "$FIXTURE_OUTPUT" "$FIXTURE_OUTPUT.other"; exit 42 ;;
+  second) if [[ -s "$FIXTURE_OUTPUT" ]]; then exit 42; fi ;;
+esac
 jq -n --arg message "$FIXTURE_MESSAGE" '{structured_output: {message: $message}}'
 MOCK
 chmod +x "$scratch/claude"
+ln -s claude "$scratch/codex"
 
 mkdir "$scratch/no-cli"
 for tool in bash dirname jq; do
@@ -21,7 +29,7 @@ if PATH="$scratch/no-cli" "$root/tooling/evals/commit-message/run.sh" \
   exit 1
 fi
 grep -Fq 'claude CLI is not installed' "$scratch/missing.out"
-[[ ! -e "$scratch/unused.jsonl" ]]
+[[ ! -e "$scratch/unused.jsonl" ]] || { echo "missing CLI left an output" >&2; exit 1; }
 
 printf '%s\n' preserve > "$scratch/existing.jsonl"
 if PATH="$scratch:$PATH" FIXTURE_MESSAGE=unexpected \
@@ -31,7 +39,7 @@ if PATH="$scratch:$PATH" FIXTURE_MESSAGE=unexpected \
   exit 1
 fi
 grep -Fq 'output already exists' "$scratch/existing.out"
-[[ "$(cat "$scratch/existing.jsonl")" == preserve ]]
+[[ "$(cat "$scratch/existing.jsonl")" == preserve ]] || { echo "modified existing output" >&2; exit 1; }
 
 check_score() {
   local name="$1" case_id="$2" message="$3" expected_language="$4" expected_revert="${5:-true}"
@@ -44,6 +52,26 @@ check_score() {
     and .checks.language == $language and .checks.revert == $revert and .pass == ($language and $revert)
   ' "$result" >/dev/null || { echo "unexpected score for $name" >&2; exit 1; }
 }
+
+# First-call failure allows a retry. Never discard a replacement, a shared
+# file or results from an earlier successful case.
+expect_failure() {
+  local provider="$1" mode="$2" output="$3" status=0
+  PATH="$scratch:$PATH" FIXTURE_FAILURE="$mode" FIXTURE_OUTPUT="$output" FIXTURE_MESSAGE='feat: 설정 저장' \
+    "$root/tooling/evals/commit-message/run.sh" --provider "$provider" --model fixture \
+    --output "$output" > "$scratch/failure.out" 2>&1 || status=$?
+  [[ "$status" == 42 ]] || { cat "$scratch/failure.out" >&2; exit 1; }
+}
+for provider in claude codex; do
+  expect_failure "$provider" first "$scratch/korean.jsonl"
+  [[ ! -e "$scratch/korean.jsonl" ]] || { echo "$provider blocked retry" >&2; exit 1; }
+done
+expect_failure claude replace "$scratch/replaced.jsonl"
+[[ -f "$scratch/replaced.jsonl" && -f "$scratch/replaced.jsonl.old" ]] || { echo "lost replacement" >&2; exit 1; }
+expect_failure claude link "$scratch/shared.jsonl"
+[[ "$scratch/shared.jsonl" -ef "$scratch/shared.jsonl.other" ]] || { echo "lost shared output" >&2; exit 1; }
+expect_failure claude second "$scratch/partial.jsonl"
+jq -se 'length == 1 and .[0].pass' "$scratch/partial.jsonl" >/dev/null
 
 check_score korean feature-korean-log 'feat: quietHours 설정 저장' true
 check_score english feature-korean-log 'feat: save quiet hours' false
