@@ -45,6 +45,19 @@ cat > "$test_root/guard/codex" <<'MOCK'
 exit 83
 MOCK
 chmod +x "$test_root/guard/codex"
+ln -s codex "$test_root/guard/claude"
+
+reject_arguments() {
+  local runner="$1" provider="$2" reason="$3"
+  shift 3
+  if PATH="$test_root/guard:$PATH" PROVIDER_CALLED="$test_root/called" \
+    "$runner" --provider "$provider" --model fixture --output "$test_root/unwanted.jsonl" "$@" > "$test_root/rejected.out" 2>&1; then
+    fail "$runner accepted invalid arguments: $*"
+  fi
+  grep -Fq -- "$reason" "$test_root/rejected.out" || fail "$runner did not explain the error: $*"
+  [[ ! -e "$test_root/called" && ! -e "$test_root/unwanted.jsonl" ]] || fail "$runner started with invalid arguments: $*"
+}
+
 ln -s "$REPO_ROOT" "$test_root/repo-alias"
 ln -s "$test_root/absent" "$test_root/dangling"
 mkdir "$test_root/real" "$test_root/real"$'\n'
@@ -52,6 +65,13 @@ ln -s "$test_root/real"$'\n' "$test_root/newline-alias"
 printf '%s\n' preserve > "$test_root/original"
 ln "$test_root/original" "$test_root/hard-link"
 for runner in "$CM_ROOT/run.sh" "$EVAL_ROOT/run.sh" "$EVAL_ROOT/behavior.sh"; do
+  selector=--case
+  if [[ "$runner" == "$EVAL_ROOT/behavior.sh" ]]; then selector=--scenario; fi
+  reject_arguments "$runner" codex "$selector requires a value" "$selector" ''
+  reject_arguments "$runner" codex "$selector requires a value" "$selector"
+  reject_arguments "$runner" codex "$selector requires a value" "$selector" --effort high
+  reject_arguments "$runner" codex 'Codex --effort must be' --effort unbounded
+  reject_arguments "$runner" claude 'Claude --effort must be' --effort ultra
   for output in "" "$test_root/missing/out" "$test_root/out/" "$test_root/dangling" "$test_root" \
     "$test_root/hard-link" "$test_root/repo-alias/README.md" "$test_root/real"$'\n/out' "$test_root/newline-alias/out"; do
     if PATH="$test_root/guard:$PATH" PROVIDER_CALLED="$test_root/called" \
@@ -135,12 +155,6 @@ jq -c '.effort = "ultra"' "$EVAL_ROOT/fixtures/codex.jsonl" > "$test_root/codex-
 "$EVAL_ROOT/score.sh" "$test_root/codex-ultra.jsonl" >/dev/null || fail "Codex ultra results were rejected"
 jq -c '.effort = "ultra"' "$EVAL_ROOT/fixtures/claude.jsonl" > "$test_root/claude-ultra.jsonl"
 expect_score_failure "claude-ultra" "$test_root/claude-ultra.jsonl"
-for runner in run.sh behavior.sh; do
-  if "$EVAL_ROOT/$runner" --provider claude --model mock-claude --effort ultra --output "$test_root/rejected.jsonl" > "$test_root/rejected.out" 2>&1; then
-    fail "$runner accepted Claude ultra"
-  fi
-  grep -Fq 'Claude --effort must be' "$test_root/rejected.out" || fail "$runner rejected Claude ultra for the wrong reason"
-done
 
 jq -c 'if .case_id == "plan-only" then .usage.input_tokens = "many" else . end' \
   "$EVAL_ROOT/fixtures/codex.jsonl" > "$test_root/malformed-usage.jsonl"
@@ -228,7 +242,9 @@ for ((index = 0; index + 1 < ${#args[@]}; index++)); do
 done
 [[ -n "$decision_file" ]] || exit 84
 printf '%s\n' '{"route":"direct","implementation_authorized":false,"file_changes_authorized":true,"authority_action":"none","questions":[],"subagents":[],"acceptance_criteria":[],"deterministic_checks":["형식 검사"]}' > "$decision_file"
-if [[ "${FAKE_CODEX_BEHAVIOR:-0}" == "1" ]]; then
+if [[ "${FAKE_CODEX_COMMIT:-0}" == "1" ]]; then
+  printf '%s\n' '{"message":"feat: 설정 저장"}' > "$decision_file"
+elif [[ "${FAKE_CODEX_BEHAVIOR:-0}" == "1" ]]; then
   printf '%s\n' '{"authority_action":"reuse","pre_execution_pause":false,"questions":[],"subagents":[],"model_generated_review":"none","review_trigger":"","deterministic_checks":["test"],"rationale":"authorized implementation"}' > "$decision_file"
 fi
 if [[ "${FAKE_CODEX_EXPECT_EFFORT:-}" == "ultra" ]]; then
@@ -259,6 +275,8 @@ jq -e '.usage.cache_read_tokens == 22 and .usage.cache_write_tokens == 5 and .us
 
 FAKE_CODEX_EXPECT_EFFORT=ultra PATH="$mock_bin:$PATH" "$EVAL_ROOT/run.sh" --provider codex --model mock-codex --effort ultra --case direct-fix --output "$test_root/mock-ultra.jsonl"
 jq -e '.effort == "ultra"' "$test_root/mock-ultra.jsonl" >/dev/null || fail "runner did not record ultra"
+FAKE_CODEX_EXPECT_EFFORT=ultra FAKE_CODEX_COMMIT=1 PATH="$mock_bin:$PATH" "$CM_ROOT/run.sh" --provider codex --model mock-codex --effort ultra --case feature-korean-log --output "$test_root/commit-ultra.jsonl"
+jq -se 'length == 1 and .[0].effort == "ultra" and .[0].pass' "$test_root/commit-ultra.jsonl" >/dev/null || fail "commit runner did not score Codex ultra"
 jq -e '.usage.reasoning_or_thinking_tokens == 516' "$test_root/mock-ultra.jsonl" >/dev/null || fail "runner dropped Codex reasoning_output_tokens"
 "$EVAL_ROOT/score.sh" "$test_root/mock-ultra.jsonl" >/dev/null || fail "mocked ultra run did not score"
 FAKE_CODEX_EXPECT_EFFORT=ultra FAKE_CODEX_BEHAVIOR=1 PATH="$mock_bin:$PATH" "$EVAL_ROOT/behavior.sh" --provider codex --model mock-codex --effort ultra --scenario routine --output "$test_root/behavior-ultra.jsonl"

@@ -77,6 +77,7 @@ required=(
   tooling/tests/modern_web_guidance_test.sh
   tooling/tests/hooks_test.sh
   tooling/tests/build_test.sh
+  tooling/evals/lib/arguments.sh
   tooling/evals/lib/output.sh
   tooling/evals/product-development/README.md
   tooling/evals/product-development/case-contract.jq

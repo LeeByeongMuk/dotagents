@@ -36,7 +36,7 @@ tooling/evals/product-development/score.sh \
   /tmp/product-workflow-claude.jsonl
 ```
 
-한 사례만 확인하려면 `--case plan-only`처럼 지정하고 `score.sh`에서는 `--require-all`을 생략합니다. `--list`는 모델을 호출하지 않고 사례 ID만 출력합니다.
+한 사례만 확인하려면 `--case plan-only`처럼 지정하고 `score.sh`에서는 `--require-all`을 생략합니다. `--list`는 모델을 호출하지 않고 사례 ID만 출력합니다. `run.sh`의 `--case`와 `behavior.sh`의 `--scenario`를 생략하면 각각 전체를 실행합니다. 빈 값을 지정하면 모델 호출 전에 중단합니다.
 
 `run.sh`는 기존 출력 파일을 기본적으로 덮어쓰지 않습니다. 같은 경로를 의도적으로 교체할 때만 `--force`를 추가하며, 이 경우에도 모든 모델 실행이 성공하기 전까지 기존 파일을 보존합니다. 안전한 배타·원자 게시에는 Perl의 `link(2)`·`rename(2)`를 사용하므로 `jq`와 SHA-256 도구 외에 `perl`이 필요합니다. 결과에는 adapter revision과 공유 harness·사례·스키마·라우팅 프롬프트·두 호스트 참조의 SHA-256 출처가 포함되며, 채점기는 다른 버전의 결과를 섞거나 현재 계약과 다른 결과를 재사용하면 실패합니다. `--require-all`은 정확히 Codex와 Claude의 전체 등록 사례를 요구하며 빈 결과나 한 공급자만 있는 결과는 실패합니다.
 

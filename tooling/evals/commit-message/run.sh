@@ -7,6 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
+source "$SCRIPT_DIR/../lib/arguments.sh"
 source "$SCRIPT_DIR/../lib/output.sh"
 CASES_FILE="$SCRIPT_DIR/cases.json"
 SCHEMA_FILE="$SCRIPT_DIR/message.schema.json"
@@ -36,13 +37,13 @@ sha256_file() {
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --provider) PROVIDER="$2"; shift ;;
-    --model) MODEL="$2"; shift ;;
-    --effort) EFFORT="$2"; shift ;;
-    --entry) ENTRY_FILE="$2"; shift ;;
-    --case) CASE_ID="$2"; shift ;;
-    --label) LABEL="$2"; shift ;;
-    --output) [[ $# -ge 2 && -n "$2" ]] || fail "--output requires a value"; OUTPUT_FILE="$2"; shift ;;
+    --provider) require_eval_value "$@"; PROVIDER="$2"; shift ;;
+    --model) require_eval_value "$@"; MODEL="$2"; shift ;;
+    --effort) require_eval_value "$@"; EFFORT="$2"; shift ;;
+    --entry) require_eval_value "$@"; ENTRY_FILE="$2"; shift ;;
+    --case) require_eval_value "$@"; CASE_ID="$2"; shift ;;
+    --label) require_eval_value "$@"; LABEL="$2"; shift ;;
+    --output) require_eval_value "$@"; OUTPUT_FILE="$2"; shift ;;
     --list) LIST_ONLY=1 ;;
     -h|--help) usage ;;
     *) fail "unknown option: $1" ;;
@@ -57,6 +58,7 @@ if [[ "$LIST_ONLY" -eq 1 ]]; then jq -r '.[].id' "$CASES_FILE"; exit 0; fi
 
 [[ "$PROVIDER" == "codex" || "$PROVIDER" == "claude" ]] || usage
 [[ -n "$MODEL" && -n "$OUTPUT_FILE" ]] || usage
+validate_eval_effort
 resolve_eval_output
 [[ ! -e "$OUTPUT_FILE" ]] || fail "output already exists: $OUTPUT_FILE"
 

@@ -3,6 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
+source "$SCRIPT_DIR/../lib/arguments.sh"
 source "$SCRIPT_DIR/../lib/output.sh"
 CASES_FILE="$SCRIPT_DIR/cases.json"
 CASE_CONTRACT_FILE="$SCRIPT_DIR/case-contract.jq"
@@ -43,12 +44,12 @@ sha256_file() {
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --provider) [[ $# -ge 2 ]] || fail "--provider requires a value"; PROVIDER="$2"; shift ;;
-    --model) [[ $# -ge 2 ]] || fail "--model requires a value"; MODEL="$2"; shift ;;
-    --effort) [[ $# -ge 2 ]] || fail "--effort requires a value"; EFFORT="$2"; shift ;;
-    --case) [[ $# -ge 2 ]] || fail "--case requires a value"; CASE_ID="$2"; shift ;;
-    --harness) [[ $# -ge 2 ]] || fail "--harness requires a value"; HARNESS_FILE="$2"; shift ;;
-    --output) [[ $# -ge 2 && -n "$2" ]] || fail "--output requires a value"; OUTPUT_FILE="$2"; shift ;;
+    --provider) require_eval_value "$@"; PROVIDER="$2"; shift ;;
+    --model) require_eval_value "$@"; MODEL="$2"; shift ;;
+    --effort) require_eval_value "$@"; EFFORT="$2"; shift ;;
+    --case) require_eval_value "$@"; CASE_ID="$2"; shift ;;
+    --harness) require_eval_value "$@"; HARNESS_FILE="$2"; shift ;;
+    --output) require_eval_value "$@"; OUTPUT_FILE="$2"; shift ;;
     --force) FORCE_OUTPUT=1 ;;
     --list) LIST_ONLY=1 ;;
     -h|--help) usage; exit 0 ;;
@@ -69,11 +70,7 @@ fi
 
 [[ "$PROVIDER" == "codex" || "$PROVIDER" == "claude" ]] || fail "--provider must be codex or claude"
 [[ -n "$MODEL" ]] || fail "--model is required"
-if [[ "$PROVIDER" == "claude" ]]; then
-  [[ "$EFFORT" =~ ^(low|medium|high|xhigh|max)$ ]] || fail "Claude --effort must be low, medium, high, xhigh, or max"
-else
-  [[ "$EFFORT" =~ ^(none|low|medium|high|xhigh|max|ultra)$ ]] || fail "Codex --effort must be none, low, medium, high, xhigh, max, or ultra"
-fi
+validate_eval_effort
 [[ -f "$HARNESS_FILE" ]] || fail "harness file does not exist: $HARNESS_FILE"
 [[ "$FORCE_OUTPUT" -eq 0 || -n "$OUTPUT_FILE" ]] || fail "--force requires --output"
 

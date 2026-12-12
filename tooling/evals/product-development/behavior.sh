@@ -7,6 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
+source "$SCRIPT_DIR/../lib/arguments.sh"
 source "$SCRIPT_DIR/../lib/output.sh"
 SKILL_DIR="$REPO_ROOT/agents/skills/owned/product-development-workflow"
 BEHAVIOR_DIR="$SCRIPT_DIR/behavior"
@@ -36,14 +37,14 @@ sha256_file() {
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --provider) PROVIDER="$2"; shift ;;
-    --model) MODEL="$2"; shift ;;
-    --effort) EFFORT="$2"; shift ;;
-    --host-reference) HOST_FILE="$2"; shift ;;
-    --harness) HARNESS_FILE="$2"; shift ;;
-    --scenario) SCENARIO_ID="$2"; shift ;;
-    --label) LABEL="$2"; shift ;;
-    --output) [[ $# -ge 2 && -n "$2" ]] || fail "--output requires a value"; OUTPUT_FILE="$2"; shift ;;
+    --provider) require_eval_value "$@"; PROVIDER="$2"; shift ;;
+    --model) require_eval_value "$@"; MODEL="$2"; shift ;;
+    --effort) require_eval_value "$@"; EFFORT="$2"; shift ;;
+    --host-reference) require_eval_value "$@"; HOST_FILE="$2"; shift ;;
+    --harness) require_eval_value "$@"; HARNESS_FILE="$2"; shift ;;
+    --scenario) require_eval_value "$@"; SCENARIO_ID="$2"; shift ;;
+    --label) require_eval_value "$@"; LABEL="$2"; shift ;;
+    --output) require_eval_value "$@"; OUTPUT_FILE="$2"; shift ;;
     -h|--help) usage ;;
     *) fail "unknown argument: $1" ;;
   esac
@@ -53,13 +54,12 @@ done
 command -v jq >/dev/null || fail "jq is required"
 [[ "$PROVIDER" == "codex" || "$PROVIDER" == "claude" ]] || usage
 [[ -n "$MODEL" && -n "$OUTPUT_FILE" ]] || usage
+validate_eval_effort
 resolve_eval_output
 if [[ "$PROVIDER" == "claude" ]]; then
-  [[ "$EFFORT" =~ ^(low|medium|high|xhigh|max)$ ]] || fail "Claude --effort must be low, medium, high, xhigh, or max"
   command -v claude >/dev/null || fail "claude CLI is not installed"
   [[ -n "$HOST_FILE" ]] || HOST_FILE="$SKILL_DIR/references/claude-code.md"
 else
-  [[ "$EFFORT" =~ ^(none|low|medium|high|xhigh|max|ultra)$ ]] || fail "Codex --effort must be none, low, medium, high, xhigh, max, or ultra"
   command -v codex >/dev/null || fail "codex CLI is not installed"
   [[ -n "$HOST_FILE" ]] || HOST_FILE="$SKILL_DIR/references/codex-cli.md"
 fi
