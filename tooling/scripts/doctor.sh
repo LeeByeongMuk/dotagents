@@ -36,21 +36,23 @@ target_root="${DOTAGENTS_HOME:-$HOME}"
 agents_target="$target_root/.agents"
 state_root="${XDG_STATE_HOME:-$target_root/.local/state}"
 manifest="$state_root/dotagents/install.tsv"
-installed_repo=""
+installed_agents=""
+mcp_registry="${DOTAGENTS_MCP_FILE:-}"
 if ! read_install_layout "$manifest" "$target_root"; then
   echo "invalid: installation metadata; restore the managed metadata/ledger before reinstalling" >&2
   link_issue=1
 elif [[ "$recorded_layout" == managed ]]; then
-  installed_agents="$recorded_agents"
+  # A missing rules file must not redirect MCP diagnostics to the caller's declaration.
+  mcp_registry="${mcp_registry:-$recorded_agents/registry/mcp.toml}"
   if ! excluded_targets="$(read_install_exclusions "$manifest" "$target_root" 2>/dev/null)"; then
     echo "invalid: exclusion record (${manifest}.excluded.tsv); restore or remove it before reinstalling" >&2
     excluded_targets=""
     link_issue=1
   fi
-  if [[ -f "$installed_agents/rules/git.md" ]]; then
-    installed_repo="$(dirname "$installed_agents")"
+  if [[ -f "$recorded_agents/rules/git.md" ]]; then
+    installed_agents="$recorded_agents"
   else
-    echo "missing: dotagents source rules ($installed_agents/rules/git.md); restore the recorded source checkout" >&2
+    echo "missing: dotagents source rules ($recorded_agents/rules/git.md); restore the recorded source checkout" >&2
     link_issue=1
   fi
 elif [[ "$recorded_layout" == legacy ]]; then
@@ -69,15 +71,30 @@ is_excluded() {
   [[ -n "$excluded_targets" ]] && grep -Fqx -- "$1" <<< "$excluded_targets"
 }
 
-check_link() {
+report_managed_link() {
   local target="$1" source="$2" label="$3"
-  local fix="${4:-review the global install dry-run, then reinstall from the primary checkout}"
+  if managed_link_matches "$recorded_entries" "$target" "$source"; then
+    echo "ok: $label"
+  else
+    echo "conflict: link ($target) does not match its expected ownership in $manifest; review the link and recorded source before reinstalling" >&2
+    link_issue=1
+  fi
+}
+
+check_link() {
+  local target="$1" source="$2" label="$3" kind="${4:-managed}"
+  local fix="review the global install dry-run, then reinstall from the primary checkout"
+  [[ "$kind" != alias ]] || fix="restore the alias in the source checkout"
   # A missing source comes first: the link to it dangles, and a reinstall
   # would only recreate the same dangling link.
-  if [[ ! -e "$source" ]]; then
+  if [[ ! -d "$source" ]]; then
     echo "missing: $label source ($source); restore the source checkout before reinstalling" >&2
   elif [[ -L "$target" && "$target" -ef "$source" ]]; then
-    echo "ok: $label"
+    if [[ "$kind" == alias ]]; then
+      echo "ok: $label"
+    else
+      report_managed_link "$target" "$source" "$label"
+    fi
     return
   elif [[ ! -e "$target" && ! -L "$target" ]]; then
     echo "missing: $label ($target); $fix" >&2
@@ -89,7 +106,7 @@ check_link() {
   link_issue=1
 }
 
-if [[ -n "$installed_repo" ]]; then
+if [[ -n "$installed_agents" ]]; then
   fixed="$(fixed_install_entries global "$installed_agents")"
   while IFS='|' read -r relative source kind label; do
     target="$target_root/$relative"
@@ -122,7 +139,7 @@ if [[ -n "$installed_repo" ]]; then
       if [[ ! -f "$source" ]]; then
         echo "missing: generated host entry point ($source); run make build in the primary checkout" >&2
       elif [[ -L "$target" && "$target" -ef "$source" ]]; then
-        echo "ok: host entry point ($target)"
+        report_managed_link "$target" "$source" "host entry point ($target)"
         continue
       elif [[ ! -e "$target" && ! -L "$target" ]]; then
         echo "missing: host entry point ($target); review the global install dry-run, then reinstall from the primary checkout" >&2
@@ -158,8 +175,23 @@ if [[ -n "$installed_repo" ]]; then
       fi
       # The alias is a tracked link inside the source checkout; the installer
       # does not create it, so a reinstall cannot bring it back.
-      check_link "$installed_agents/skills/$skill" "$installed_agents/skills/owned/$skill" "shared skill alias ($skill)" "restore the alias in the source checkout"
+      check_link "$installed_agents/skills/$skill" "$installed_agents/skills/owned/$skill" "shared skill alias ($skill)" alias
     done <<< "$owned_skills"
+    # Removed skills have disappeared from the desired set. Only flag links
+    # still owned, never user replacements preserved in the ledger.
+    while IFS=$'\t' read -r target source _; do
+      case "$target" in
+        "$target_root/.claude/skills/"*|"$target_root/.agents/skills/"*) ;;
+        *) continue ;;
+      esac
+      [[ $'\n'"$owned_skills"$'\n' != *$'\n'"${target##*/}"$'\n'* ]] || continue
+      if ! managed_target_parent "$target_root" "$target"; then
+        link_issue=1
+      elif managed_link_matches "$recorded_entries" "$target" "$source"; then
+        echo "stale: retired skill link ($target); review the global install dry-run, then reinstall from the primary checkout" >&2
+        link_issue=1
+      fi
+    done <<< "$recorded_entries"
   else
     echo "invalid: installed owned skill source; restore the source checkout before reinstalling" >&2
     link_issue=1
@@ -175,10 +207,6 @@ fi
 # MCP ownership is recorded independently of the global link installation.
 # With no installed source, status uses the declaration in this checkout.
 if python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
-  mcp_registry="${DOTAGENTS_MCP_FILE:-}"
-  if [[ -z "$mcp_registry" && -n "$installed_repo" ]]; then
-    mcp_registry="$installed_repo/agents/registry/mcp.toml"
-  fi
   DOTAGENTS_HOME="$target_root" XDG_STATE_HOME="$state_root" DOTAGENTS_MCP_FILE="$mcp_registry" \
     "$SCRIPT_DIR/mcp-servers.sh" status --host claude || mcp_issue=1
 else

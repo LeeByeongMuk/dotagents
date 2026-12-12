@@ -82,7 +82,7 @@ target_root<TAB><설치 홈의 절대 경로>
 
 제외 기록은 `install.tsv.excluded.tsv`이며 제외한 대상의 절대 경로를 한 줄에 하나씩 담습니다. 제외가 없으면 파일도 없습니다. ledger·metadata와 같은 transaction에서 저장하고 일반 오류·INT·TERM이면 이전 기록을 함께 복원합니다. 설치·제거·doctor는 빈 파일, 일반 파일이 아닌 기록, 중복 경로, ledger와 겹치는 경로를 거부합니다. target root 밖의 경로나 탭·`|`·`.`·`..` 요소가 든 줄도 오류입니다. managed 설치 기록 없이 제외 기록만 남았을 때는 이전 소유권을 확인해야 새로 설치할 수 있습니다. doctor는 제외한 호스트 지침과 스킬 링크를 `excluded:`로 표시합니다.
 
-doctor는 managed metadata에 기록된 원본을 검사합니다. 명령을 실행한 checkout이나 임의의 실제 `~/.agents` 디렉터리에서 소유권을 추정하지 않습니다. 설치 중인 상태에서 ledger와 metadata 중 하나만 사라졌으면 기록을 복구해야 합니다. 부분 제거로 수정된 대상만 ledger에 남아 있어도 managed 표식과 metadata를 보존합니다. 둘 다 지운 상태의 소유권을 복구하는 탐색기는 제공하지 않습니다.
+doctor는 managed metadata의 원본을 기준으로 각 관리 링크의 `readlink` 결과와 ledger의 대상·원본 경로를 대조합니다. 같은 파일을 가리켜도 링크 경로가 다르거나 해당 행이 없으면 충돌입니다. 원본에서 빠진 스킬의 관리 링크가 남아 있으면 재설치를 안내합니다. 설치 중인 상태에서 ledger와 metadata 중 하나만 사라졌으면 기록을 복구해야 합니다. 부분 제거로 수정된 대상만 ledger에 남아 있어도 managed 표식과 metadata를 보존합니다. 둘 다 지운 상태의 소유권을 복구하는 탐색기는 제공하지 않습니다.
 
 과거 legacy 설치의 3열 ledger는 제거와 백업 복원에 사용합니다. 전역에 설치된 `dotagents-promote`는 managed ledger·metadata와 실제 rules 링크를 검증해 스킬을 제공하는 원본을 확인합니다. 승격 worktree는 이 원본이 `main`에 있는 주 체크아웃일 때 생성할 수 있습니다. [dotagents-promote 스킬](../../agents/skills/owned/dotagents-promote/SKILL.md)
 

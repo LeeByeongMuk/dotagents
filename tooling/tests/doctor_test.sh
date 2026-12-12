@@ -6,7 +6,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 TEST_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/dotagents-doctor-test.XXXXXX")"
 trap 'rm -r "$TEST_ROOT"' EXIT
 # Exercise the fixture's default Claude config even in a customized shell.
-unset CLAUDE_CONFIG_DIR CLAUDE_CODE_CUSTOM_OAUTH_URL
+unset CLAUDE_CONFIG_DIR CLAUDE_CODE_CUSTOM_OAUTH_URL DOTAGENTS_MCP_FILE
 
 fail() { echo "test failed: $*" >&2; exit 1; }
 
@@ -19,7 +19,7 @@ run_doctor() {
 source_repo="$TEST_ROOT/source"
 mkdir -p "$source_repo"
 source_repo="$(cd "$source_repo" && pwd -P)"
-cp -R "$REPO_ROOT/agents" "$REPO_ROOT/dist" "$REPO_ROOT/tooling" "$source_repo/"
+cp -R "$REPO_ROOT/agents" "$REPO_ROOT/dist" "$REPO_ROOT/tooling" "$REPO_ROOT/dotagents.toml" "$source_repo/"
 
 test_home="$TEST_ROOT/home"
 mkdir -p "$test_home/.codex"
@@ -144,6 +144,37 @@ for relative in "${link_cases[@]}"; do
 done
 run_doctor 0
 
+echo "scenario: ownership requires the recorded link path even when the destination resolves correctly"
+git -C "$source_repo" init -q --initial-branch=main
+resolve_promote() {
+  DOTAGENTS_HOME="$test_home" XDG_STATE_HOME="$TEST_ROOT/state" \
+    "$test_home/.agents/skills/dotagents-promote/scripts/resolve-source.sh" 2> "$TEST_ROOT/resolve-error"
+}
+[[ "$(resolve_promote)" == "$source_repo" ]] || fail "promotion fixture is invalid"
+cp "$manifest" "$TEST_ROOT/intact-manifest"
+rules_target="$test_home/.agents/rules"
+grep -vF "$rules_target"$'\t' "$TEST_ROOT/intact-manifest" > "$manifest"
+run_doctor 1
+grep -Fq "conflict: link ($rules_target)" "$TEST_ROOT/output" || fail "doctor accepted a link missing from the ledger"
+! resolve_promote || fail "promotion accepted an unrecorded rules link"
+cp "$TEST_ROOT/intact-manifest" "$manifest"
+for target in "$rules_target" "$test_home/.codex/AGENTS.md" "$test_home/.claude/skills/usage-guide"; do
+  original="$(readlink "$target")"
+  alternate="${original%/*}/./${original##*/}"
+  unlink "$target"
+  ln -s "$alternate" "$target"
+  run_doctor 1
+  grep -Fq "conflict: link ($target)" "$TEST_ROOT/output" || fail "doctor accepted a changed link destination"
+  [[ "$(readlink "$target")" == "$alternate" ]] || fail "doctor modified a replacement link"
+  if [[ "$target" == "$rules_target" ]]; then
+    ! resolve_promote || fail "promotion accepted a changed rules link destination"
+  fi
+  unlink "$target"
+  ln -s "$original" "$target"
+done
+cmp -s "$manifest" "$TEST_ROOT/intact-manifest" || fail "doctor changed the installation ledger"
+run_doctor 0
+
 echo "scenario: global MCP servers are diagnosed only after they were applied"
 grep -q '^skip: global MCP servers (claude) are not applied' "$TEST_ROOT/output" || fail "unapplied global MCP servers were not skipped"
 mcp_registry="$source_repo/agents/registry/mcp.toml"
@@ -170,6 +201,12 @@ cp "$mcp_record" "$TEST_ROOT/mcp-record-before"
 run_doctor 0
 grep -q '^ok: global MCP server (fixture)' "$TEST_ROOT/output" || fail "applied global MCP server was not checked"
 grep -q '^note: unmanaged user-scope MCP servers are left untouched: personal$' "$TEST_ROOT/output" || fail "unmanaged MCP server was not reported by name"
+echo "scenario: recorded source damage does not redirect MCP diagnostics to the calling checkout"
+mv "$source_repo/agents/rules/git.md" "$TEST_ROOT/git-rule.md"
+run_doctor 1
+grep -q '^missing: dotagents source rules' "$TEST_ROOT/output" || fail "missing source rules were treated as uninstalled"
+grep -q '^ok: global MCP server (fixture)' "$TEST_ROOT/output" || fail "missing rules changed the MCP declaration"
+mv "$TEST_ROOT/git-rule.md" "$source_repo/agents/rules/git.md"
 printf '{"mcpServers":{%s}}\n' "$personal" > "$host_config"
 run_doctor 1
 grep -q '^pending: global MCP server (fixture)' "$TEST_ROOT/output" || fail "missing applied MCP server was not diagnosed"
@@ -192,12 +229,6 @@ cmp -s "$mcp_record" "$standalone_state/dotagents/mcp-servers.json" || fail "doc
 rm "$host_config" "$mcp_record"
 cp "$TEST_ROOT/mcp-registry" "$mcp_registry"
 run_doctor 0
-
-echo "scenario: recorded source damage is an error"
-mv "$source_repo/agents/rules/git.md" "$TEST_ROOT/git-rule.md"
-run_doctor 1
-grep -q '^missing: dotagents source rules' "$TEST_ROOT/output" || fail "missing source rules were treated as uninstalled"
-mv "$TEST_ROOT/git-rule.md" "$source_repo/agents/rules/git.md"
 
 echo "scenario: a managed record for a different home fails validation"
 test_home="$TEST_ROOT/uninstalled-home"

@@ -238,3 +238,11 @@ read_install_layout() {
     echo "error: incomplete managed installation metadata: $metadata" >&2; return 1;
   }
 }
+
+# Install and removal recognize the recorded link text, even when its source
+# no longer exists. A different link to the same inode is a user replacement.
+managed_link_matches() {
+  local records="$1" target="$2" source="$3"
+  [[ "$records" == *$'\n'"$target"$'\t'"$source"$'\t'* &&
+     -L "$target" && "$(readlink "$target")" == "$source" ]]
+}

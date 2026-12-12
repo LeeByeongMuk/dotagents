@@ -84,8 +84,14 @@ ln -s "$source_repo/agents/skills/owned/fixture-added" "$home_dir/.claude/skills
 
 echo 'scenario: removing a skill retires owned links and restores recorded backups'
 remove_skill fixture-added
+! run_doctor || fail 'doctor ignored outdated managed skill links'
+for target in "$home_dir/.claude/skills/fixture-added" "$home_dir/.agents/skills/fixture-added"; do
+  grep -Fq "stale: retired skill link ($target)" "$TEST_ROOT/output" || fail 'doctor did not identify a retired skill link'
+  [[ -L "$target" ]] || fail 'doctor removed a retired link'
+done
 install_global
 install_project
+run_doctor || fail 'doctor rejected the retired skill after reinstall'
 [[ "$(cat "$home_dir/.claude/skills/fixture-added")" == 'original global fixture' ]] || fail 'global retirement did not restore the fixture backup'
 [[ "$(cat "$project_dir/.claude/skills/fixture-added")" == 'original project fixture' ]] || fail 'project retirement did not restore the fixture backup'
 ! grep -q 'fixture-added' "$state_dir/dotagents/install.tsv" || fail 'retired skill remains in global ledger'
@@ -101,6 +107,7 @@ done
 remove_skill fixture-replaced
 install_global
 install_project
+run_doctor || fail 'doctor treated a user replacement as a retired link'
 for target in "$home_dir/.claude/skills/fixture-replaced" "$project_dir/.claude/skills/fixture-replaced"; do
   [[ "$(cat "$target")" == 'user replacement' ]] || fail 'retirement changed user replacement'
 done

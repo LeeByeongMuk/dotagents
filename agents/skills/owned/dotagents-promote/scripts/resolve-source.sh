@@ -18,6 +18,7 @@ read_install_layout "$manifest" "$target_root" || fail 'restore the global insta
 [[ "$recorded_agents" -ef "$repo/agents" ]] || fail 'managed installation records a different dotagents checkout'
 managed_target_parent "$target_root" "$agents_target/rules" || fail 'managed installation has an unsafe shared rules parent'
 [[ -L "$agents_target/rules" && "$agents_target/rules" -ef "$repo/agents/rules" ]] || fail 'restore the managed shared rules link before promoting'
+managed_link_matches "$recorded_entries" "$agents_target/rules" "$repo/agents/rules" || fail 'review the rules link and its installation record before promoting'
 
 git_dir="$(git -C "$repo" rev-parse --absolute-git-dir)"
 common_dir="$(cd "$repo" && cd "$(git rev-parse --git-common-dir)" && pwd -P)"
