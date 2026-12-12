@@ -7,7 +7,7 @@ source "$SCRIPT_DIR/lib/install-layout.sh"
 source "$SCRIPT_DIR/lib/paths.sh"
 
 DRY_RUN=0
-MODE="global"
+MODE=""
 PROJECT_DIR=""
 
 usage() {
@@ -22,8 +22,12 @@ fail() {
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
-    --global) MODE="global" ;;
+    --global)
+      [[ "$MODE" != project ]] || fail "--global and --project cannot be combined"
+      MODE="global"
+      ;;
     --project)
+      [[ "$MODE" != global ]] || fail "--global and --project cannot be combined"
       [[ $# -ge 2 ]] || fail "--project requires a path"
       MODE="project"
       PROJECT_DIR="$2"
@@ -34,6 +38,7 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
+MODE="${MODE:-global}"
 
 if [[ "$MODE" == "global" ]]; then
   target_root="${DOTAGENTS_HOME:-$HOME}"
@@ -74,11 +79,10 @@ read_install_layout "$manifest" "$target_root" "$MODE" || fail "invalid installa
 if [[ "$recorded_layout" == managed ]]; then
   read_install_exclusions "$manifest" "$target_root" >/dev/null || fail "review the exclusion record before removal"
 fi
-records="$(install_records "$manifest" "$MODE" "$target_root")" || fail "invalid project installation paths in $manifest"
 if [[ -f "$manifest" ]]; then
   previous_repo=""
   if [[ "$recorded_layout" != managed ]]; then
-    previous_repo="$(root_link_repository "$records" "$target_root")"
+    previous_repo="$(root_link_repository "$recorded_entries" "$target_root")"
   fi
   while IFS=$'\t' read -r target _ _; do
     [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
@@ -90,7 +94,7 @@ if [[ -f "$manifest" ]]; then
     else
       root_link_target_parent "$target_root" "$target" "$REPO_ROOT" "$previous_repo" || fail "unsafe removal target: $target; check for a parent through .agents or a source checkout"
     fi
-  done <<< "$records"
+  done <<< "$recorded_entries"
 fi
 
 echo "Mode: $MODE"
@@ -103,8 +107,12 @@ fi
 echo "Recorded targets:"
 while IFS=$'\t' read -r target source backup; do
   [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
-  echo "  $target"
-done <<< "$records"
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    preview_link_removal "$target" "$source" "$backup"
+  else
+    echo "  $target"
+  fi
+done <<< "$recorded_entries"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "Dry run: no changes made."
@@ -149,7 +157,7 @@ while IFS=$'\t' read -r target source backup; do
     fi
   fi
   write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" >> "$remaining"
-done <<< "$records"
+done <<< "$recorded_entries"
 
 # Publish the remaining rows even when none are left. A failed final unlink
 # can then be retried without inspecting user files that were already restored.

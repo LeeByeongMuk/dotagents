@@ -33,6 +33,8 @@ make doctor
 
 기존 설정에 필수 훅이 없으면 doctor가 안내하는 예제에서 필요한 등록만 수동 통합합니다. 공유 부모 디렉터리나 설정 경로가 심볼릭 링크이면 중단하며 `--force`로 우회할 수 없습니다. legacy에서 전환할 때는 [이행 절차](designs/install-layouts.md#이행과-제거)에 따라 기존 설치를 제거한 뒤 다시 설치합니다.
 
+별도 프로필을 쓴다면 경로를 확인하세요. 설치기와 `make doctor`의 링크·훅 검사는 홈의 `.claude`, `.codex`, `.gemini`를 사용합니다. [Claude Code의 `CLAUDE_CONFIG_DIR`](https://code.claude.com/docs/en/env-vars)이나 [Codex의 `CODEX_HOME`](https://developers.openai.com/codex/guides/agents-md)을 다른 디렉터리로 지정하면 호스트가 읽는 파일이 다를 수 있습니다. [MCP 명령과 진단](mcp-servers.md#설정-파일-선택)은 `CLAUDE_CONFIG_DIR`를 따릅니다.
+
 ### 설치 후 확인
 
 `make doctor`는 실제 설치 원본을 기준으로 지침·설정·스킬·훅의 연결 상태를 검사합니다. [전역 MCP 서버](mcp-servers.md)를 적용한 기기에서는 선언과 실제 서버의 차이도 실패로 보고하며, Python이 3.11보다 낮으면 이 점검만 건너뜁니다. 호스트가 실제로 읽고 실행했는지까지 검사하지는 않습니다. Codex에서는 `/hooks`로 커밋 훅을 검토하고 신뢰해야 실행됩니다. [훅 동작과 예외](../agents/hooks/README.md)
@@ -88,7 +90,7 @@ make doctor
 | --- | --- |
 | Claude Code, dotagents 지침을 기본으로 | `--force`로 교체한 뒤 백업된 기존 지침에서 유지할 내용을 `~/.claude/rules/` 아래 Markdown 파일로 옮깁니다. 이 디렉터리의 규칙은 모든 프로젝트에서 함께 로드됩니다. |
 | Claude Code, 내 지침을 기본으로 | `.claude/CLAUDE.md`를 제외해 유지하고, 그 파일에 `@<체크아웃 절대 경로>/dist/claude/CLAUDE.md` 한 줄을 추가해 생성된 지침을 불러옵니다. 체크아웃을 옮기면 이 줄을 직접 고칩니다. |
-| Codex | 전역 지침을 한 파일만 읽으므로 함께 쓸 수 없습니다. `AGENTS.override.md`가 있으면 그 파일, 없으면 `AGENTS.md`입니다. 유지와 교체 중 하나를 고르고 필요한 내용은 한 파일에 직접 옮겨 적습니다. |
+| Codex | 전역에서 `AGENTS.override.md`, `AGENTS.md` 순으로 처음 발견한 내용이 있는 파일 하나를 읽습니다. 기존 override 파일이 비어 있지 않으면 설치한 `AGENTS.md`가 적용되지 않습니다. 필요한 내용은 사용자 소유 파일 하나에 직접 합칩니다. |
 | Gemini CLI | `--exclude .gemini/GEMINI.md`로 기존 지침을 유지합니다. `dist/gemini/GEMINI.md`를 `~/.gemini/` 아래 빈 이름(예: `dotagents.md`)으로 복사하고, 기존 지침에 `@./dotagents.md`를 한 줄 추가합니다. 원본 갱신 후에는 사본도 갱신합니다. [Gemini CLI import 문법](https://geminicli.com/docs/reference/memport/) |
 
 두 지침이 서로 다른 말을 하면 호스트가 어느 쪽을 따를지 정해져 있지 않으므로 겹치는 내용은 한쪽에서 지웁니다. Claude Code의 Cowork 데스크톱 세션은 심볼릭 링크인 `~/.claude/CLAUDE.md`와 작업 디렉터리 밖을 가리키는 import를 읽지 않습니다. [Claude Code 메모리 문서](https://code.claude.com/docs/en/memory) · [Codex AGENTS.md 안내](https://developers.openai.com/codex/guides/agents-md)
@@ -124,6 +126,8 @@ make doctor
 ./tooling/scripts/uninstall.sh --dry-run --project /path/to/project
 ./tooling/scripts/uninstall.sh --project /path/to/project
 ```
+
+설치와 제거 모두 `--global`과 `--project`를 함께 지정할 수 없습니다. 제거 미리보기는 삭제할 링크, 복원하거나 보관할 백업, 변경되어 건너뛸 대상을 구분해 보여 줍니다. 기록된 백업이 사라졌다면 적용 전에 원본을 확인하세요.
 
 기록에 있고 현재도 같은 원본을 가리키는 링크만 제거합니다. 백업은 대상 경로가 비어 있을 때 복원합니다. 백업이 대상을 잃은 심볼릭 링크인 경우에도 링크를 복원합니다. 바뀌거나 사라진 대상은 기록과 함께 남겨 확인할 수 있게 합니다. 백업 복원 명령이 실패하면 제거도 실패를 알리고 남은 대상을 기록합니다. 오류 원인을 해결한 뒤 같은 제거 명령을 다시 실행합니다.
 

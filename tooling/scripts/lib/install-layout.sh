@@ -68,20 +68,23 @@ root_link_target_parent() {
 install_records() {
   local manifest="$1" mode="$2" root="$3"
   [[ -f "$manifest" ]] || return 0
-  if [[ "$mode" != project ]]; then
-    cat "$manifest"
-    return
-  fi
-  DOTAGENTS_PROJECT_ROOT="$root" awk -F '\t' '
-    BEGIN { root=ENVIRON["DOTAGENTS_PROJECT_ROOT"]; OFS="\t" }
-    FNR == NR {
+  local -a inputs=("$manifest")
+  # First pass for projects only, to recover the old root before expanding rows.
+  if [[ "$mode" == project ]]; then inputs+=("$manifest"); fi
+  DOTAGENTS_INSTALL_ROOT="$root" awk -F '\t' -v mode="$mode" -v header="$MANAGED_LEDGER_HEADER" '
+    BEGIN { root=ENVIRON["DOTAGENTS_INSTALL_ROOT"]; OFS="\t" }
+    mode == "global" && NR == 1 && $0 == header { print; next }
+    mode == "project" && FNR == NR {
       if ($1 ~ /\/\.agents$/) old_root=substr($1, 1, length($1)-8)
       else if (!fallback && match($1, /\/(AGENTS\.md|CLAUDE\.md|GEMINI\.md|\.claude\/skills\/[a-z0-9-]+)$/))
         fallback=substr($1, 1, RSTART-1)
       next
     }
     function local_path(path,   prefix) {
-      if (path ~ /^\//) {
+      if (mode == "global") {
+        if (index(path, root "/") != 1) return ""
+        path=substr(path, length(root)+2)
+      } else if (path ~ /^\//) {
         prefix=(old_root ? old_root : fallback)
         if (prefix == "") prefix=root
         if (!prefix || index(path, prefix "/") != 1) return ""
@@ -92,16 +95,18 @@ install_records() {
     }
     {
       target=local_path($1)
-      backup=(($3 == "" || $3 == "-") ? "-" : local_path($3))
-      if (NF != 3 || !target || $2 !~ /^\// || !backup) exit 1
+      backup=(($3 == "-" || (mode == "project" && $3 == "")) ? "-" : local_path($3))
+      if (NF != 3 || !target || seen[target]++ || $2 !~ /^\// || $0 ~ /\|/ || !backup) exit 1
+      # A restore moves this file. Never take another target or an unrelated
+      # sibling as a backup, even in a ledger written before a project move.
       if (backup != "-") {
-        parent=target; sub(/[^\/]+$/, "", parent)
-        backup_parent=backup; sub(/[^\/]+$/, "", backup_parent)
-        if (parent != backup_parent || backup == target) exit 1
+        suffix=substr(backup, length(target)+1)
+        if (seen[backup]++ || index(backup, target ".") != 1 ||
+            (suffix != ".backup" && suffix !~ /^\.dotagents-backup\.[0-9]+(\.[0-9]+)?$/)) exit 1
       }
       print target, $2, backup
     }
-  ' "$manifest" "$manifest"
+  ' "${inputs[@]}"
 }
 
 # Targets this machine keeps out of a managed install, one absolute path per
@@ -114,11 +119,10 @@ read_install_exclusions() {
   [[ -f "$record" && ! -L "$record" ]] || {
     echo "error: the exclusion record must be a regular file: $record" >&2; return 1;
   }
-  # An excluded path cannot also be an owned ledger entry. In that state
-  # uninstall cannot tell whether it should remove the link or preserve it.
+  # An excluded path cannot also be a link or backup handled by uninstall.
   DOTAGENTS_INSTALL_ROOT="$root" awk -F '\t' '
     BEGIN { prefix=ENVIRON["DOTAGENTS_INSTALL_ROOT"] "/" }
-    FILENAME == ARGV[1] { owned[$1]=1; next }
+    FILENAME == ARGV[1] { owned[$1]=1; owned[$3]=1; next }
     {
       path=substr($0, length(prefix)+1)
       if (index($0, prefix) != 1 || !length(path) || $0 ~ /[\t|]/ ||
@@ -130,6 +134,25 @@ read_install_exclusions() {
   ' "$manifest" "$record" || {
     echo "error: invalid exclusion record: $record; review it alongside $manifest" >&2; return 1;
   }
+}
+
+# Reinstall and uninstall share the same ownership and backup rules.
+preview_link_removal() {
+  local target="$1" source="$2" backup="$3"
+  if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
+    echo "Would remove managed link: $target"
+    if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) ]]; then
+      echo "Would restore backup: $backup -> $target"
+    fi
+  else
+    echo "Would leave modified or missing target untouched: $target"
+    if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) ]]; then
+      echo "Would keep earlier backup at: $backup"
+    fi
+  fi
+  if [[ "$backup" != "-" && ! -e "$backup" && ! -L "$backup" ]]; then
+    echo "Recorded backup is missing: $backup"
+  fi
 }
 
 # Parameters are the layout scope, installation root and expanded row fields.
@@ -157,10 +180,19 @@ read_install_layout() {
   metadata="${manifest}.meta.tsv"
   recorded_layout=unrecorded
   recorded_agents=''
+  if [[ -L "$manifest" || ( -e "$manifest" && ! -f "$manifest" ) ]]; then
+    echo "error: expected a regular installation ledger: $manifest" >&2
+    return 1
+  fi
   if [[ -f "$manifest" && "$(head -n 1 "$manifest")" == "$REMOVAL_HEADER" ]]; then
     echo "error: final removal cleanup pending in $manifest; rerun uninstall.sh --global for the recorded home" >&2
     return 1
   fi
+  # Use the same validated rows for diagnostics, removal and installation.
+  recorded_entries="$(install_records "$manifest" "$mode" "$root")" || {
+    echo "error: invalid $mode installation ledger: $manifest; review its targets and backups" >&2
+    return 1
+  }
   if [[ ! -e "$metadata" && ! -L "$metadata" ]]; then
     if [[ -f "$manifest" ]] && { grep -Fqx -- "$MANAGED_LEDGER_HEADER" "$manifest" || awk -F '\t' -v root="$root" 'index($1, root "/.agents/") == 1 { found=1 } END { exit !found }' "$manifest"; }; then
       echo "error: managed installation metadata is missing: $metadata; restore it before install/remove" >&2

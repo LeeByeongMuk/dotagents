@@ -6,7 +6,8 @@
 
 | 대상 | 소유자와 적용 방식 |
 |---|---|
-| 공통 AI 규칙·스킬·현재 호스트 설정 | 기존 `tooling/scripts/install.sh`; 이번 프로필과 무관 |
+| 공통 AI 규칙·스킬·호스트 지침 | [managed 설치](install-layouts.md)가 원본에 연결. 이 프로필과 별개 |
+| Claude·Codex 훅 설정 | 사용자 소유. 전역 설치 시 파일이 없을 때만 최소 설정 생성 |
 | 이동 가능한 셸·Git 조각 | 사용자가 선택한 별도 chezmoi source → destination의 `.config/dotagents-environment/` |
 | 셸 시작 파일과 기존 Git 설정 | 사용자 소유. 수동 include로 활성화 |
 | config·persistent state·cache | 기기별 전용 경로. source와 함께 Git으로 공유하지 않음 |
@@ -72,6 +73,6 @@ git diff --check
 
 ## PR 판단에 남기는 차이
 
-선택 환경 프로필은 일반 dotfiles의 명시적 검토·적용 경로로 사용할 수 있다. 기존 AI 설치를 chezmoi로 옮기려면 11개 전역·9개 프로젝트 대상, owned 스킬 발견, 기존 설치 기록·백업의 이행, retired 처리, doctor 기대값을 따로 다뤄야 한다. 이번 작은 프로필을 병합해도 AI 배포 전환을 결정한 것은 아니다.
+선택 환경 프로필은 일반 dotfiles의 명시적 검토·적용 경로로 사용할 수 있다. 기존 AI 설치를 chezmoi로 옮기려면 전역·프로젝트별 링크와 사용자 설정의 소유권, owned 스킬 발견, 기존 설치 기록·백업의 이행, 설치 목록에서 빠진 항목의 처리, doctor 기대값을 따로 다뤄야 한다.
 
 전환하면 source의 즉시 반영과 호스트의 checkout 직접 쓰기를 줄일 수 있지만 별도 적용·로컬 충돌 해결이 필요하다. 기존 설치기의 실행 오류/INT/TERM 복구와 백업 복원 보장을 유지하려면 추가 이행 작업이 필요하고, chezmoi 기본 batch 동작을 택하면 그 보장 차이를 수용하는 결정이 필요하다. 두 방식에 같은 복구 구현을 요구하지 않으며 이 실험으로 동일한 보장을 주장하지 않는다.

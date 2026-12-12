@@ -8,7 +8,7 @@ source "$SCRIPT_DIR/lib/install-layout.sh"
 source "$SCRIPT_DIR/lib/paths.sh"
 DRY_RUN=0
 FORCE=0
-MODE="global"
+MODE=""
 layout_option=0
 PROJECT_DIR=""
 EXCLUDE=()
@@ -27,7 +27,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
     --force) FORCE=1 ;;
-    --global) MODE="global" ;;
+    --global)
+      [[ "$MODE" != project ]] || fail "--global and --project cannot be combined"
+      MODE="global"
+      ;;
     --layout)
       [[ $# -ge 2 ]] || fail "--layout requires managed"
       [[ "$2" == managed ]] || fail "unsupported layout: $2 (global installs use managed)"
@@ -35,6 +38,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     --project)
+      [[ "$MODE" != global ]] || fail "--global and --project cannot be combined"
       [[ $# -ge 2 ]] || fail "--project requires a path"
       MODE="project"
       PROJECT_DIR="$2"
@@ -50,6 +54,7 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
+MODE="${MODE:-global}"
 
 if [[ "$MODE" == project ]]; then
   [[ "$layout_option" -eq 0 ]] || fail "--layout is global only"
@@ -85,10 +90,9 @@ if [[ "$MODE" == global ]]; then
     fail "managed layout refuses a symbolic .agents root; uninstall/review the legacy layout first"
   fi
 fi
-records="$(install_records "$manifest" "$MODE" "$target_root")" || fail "invalid project installation paths in $manifest"
 previous_project_repo=""
 if [[ "$MODE" == project ]]; then
-  previous_project_repo="$(root_link_repository "$records" "$target_root")"
+  previous_project_repo="$(root_link_repository "$recorded_entries" "$target_root")"
 fi
 entries=()
 seeds=()
@@ -225,7 +229,7 @@ if [[ "$MODE" == global ]]; then
   if [[ -f "$manifest" ]]; then
     while IFS=$'\t' read -r target _ _; do
       [[ -z "$target" || "$target" == "$MANAGED_LEDGER_HEADER" ]] || validate_target_parent "$target"
-    done <<< "$records"
+    done <<< "$recorded_entries"
   fi
 fi
 
@@ -250,13 +254,13 @@ fi
 previous_source() {
   local wanted="$1"
   [[ -f "$manifest" ]] || return 1
-  DOTAGENTS_TARGET="$wanted" awk -F '\t' '$1 == ENVIRON["DOTAGENTS_TARGET"] { print $2; found=1; exit } END { if (!found) exit 1 }' <<< "$records"
+  DOTAGENTS_TARGET="$wanted" awk -F '\t' '$1 == ENVIRON["DOTAGENTS_TARGET"] { print $2; found=1; exit } END { if (!found) exit 1 }' <<< "$recorded_entries"
 }
 
 previous_backup() {
   local wanted="$1"
   [[ -f "$manifest" ]] || return 1
-  DOTAGENTS_TARGET="$wanted" awk -F '\t' '$1 == ENVIRON["DOTAGENTS_TARGET"] { print $3; found=1; exit } END { if (!found) exit 1 }' <<< "$records"
+  DOTAGENTS_TARGET="$wanted" awk -F '\t' '$1 == ENVIRON["DOTAGENTS_TARGET"] { print $3; found=1; exit } END { if (!found) exit 1 }' <<< "$recorded_entries"
 }
 
 is_managed_link() {
@@ -282,20 +286,10 @@ if [[ -f "$manifest" ]]; then
       validate_target_parent "$target"
       retired+=("$target")
       if [[ "$DRY_RUN" -eq 1 ]]; then
-        if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
-          echo "Would remove managed link: $target"
-          if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) ]]; then
-            echo "Would restore backup: $backup -> $target"
-          fi
-        else
-          echo "Would leave modified or missing target untouched: $target"
-          if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) ]]; then
-            echo "Would keep earlier backup at: $backup"
-          fi
-        fi
+        preview_link_removal "$target" "$source" "$backup"
       fi
     fi
-  done <<< "$records"
+  done <<< "$recorded_entries"
 fi
 
 conflicts=()
@@ -474,8 +468,20 @@ for entry in "${entries[@]}"; do
   fi
 
   mkdir -p "$(dirname "$target")"
+  # For managed links, give ln the parent so that a newly arrived directory
+  # (or a link to it) cannot turn into a destination inside the user's files.
+  destination="$target"
+  if [[ "$MODE" == global ]]; then
+    [[ "${source##*/}" == "${target##*/}" ]] || fail "unexpected managed link name: $target"
+    destination="${target%/*}/"
+  fi
+  link_index=${#undo_kind[@]}
   undo_kind+=("link") undo_from+=("$source") undo_to+=("$target")
-  ln -s "$source" "$target"
+  if ! ln -s -n "$source" "$destination"; then
+    # A concurrent installer may have created the very same link.
+    unset "undo_kind[$link_index]" "undo_from[$link_index]" "undo_to[$link_index]"
+    fail "could not install link: $target"
+  fi
   write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" >> "$temp_manifest"
 done
 
@@ -483,9 +489,8 @@ done
 # would. A target changed since install is left alone.
 if [[ ${#retired[@]} -gt 0 ]]; then
   for target in "${retired[@]}"; do
-    if [[ "$MODE" == project ]]; then
-      root_link_target_parent "$target_root" "$target" "$REPO_ROOT" "$previous_project_repo" || fail "unsafe project retirement target: $target; check for a parent through .agents or a source checkout"
-    fi
+    # A newly installed link may now be a parent of a retired entry.
+    validate_target_parent "$target"
     source="$(previous_source "$target" 2>/dev/null || true)"
     backup="$(previous_backup "$target" 2>/dev/null || echo '-')"
     if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then

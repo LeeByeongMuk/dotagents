@@ -14,6 +14,35 @@ home_dir="$TEST_ROOT/home"
 state_dir="$TEST_ROOT/state"
 mkdir -p "$home_dir"
 
+echo 'scenario: mixed installation scopes cannot select the wrong target'
+scope_project="$TEST_ROOT/scope-project"
+mkdir "$scope_project"
+for action in install uninstall; do
+  script="$REPO_ROOT/tooling/scripts/$action.sh"
+  for order in first last; do
+    options=(--global --project "$scope_project")
+    if [[ "$order" == last ]]; then options=(--project "$scope_project" --global); fi
+    if DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$script" "${options[@]}" > "$TEST_ROOT/scope" 2>&1; then
+      fail "$action accepted both --project and --global"
+    fi
+    grep -Fq 'cannot be combined' "$TEST_ROOT/scope" || fail "$action did not explain the scope conflict"
+  done
+done
+[[ -z "$(ls -A "$scope_project")$(ls -A "$home_dir")" && ! -e "$state_dir" ]] || fail 'mixed scopes changed files'
+
+echo 'scenario: project restoration cannot move an unrelated sibling'
+printf 'keep\n' > "$scope_project/notes.md"
+ln -s "$REPO_ROOT/README.md" "$scope_project/AGENTS.md"
+for other in notes.md AGENTS.md.notes; do
+  printf 'AGENTS.md\t%s\t%s\n' "$REPO_ROOT/README.md" "$other" > "$scope_project/.dotagents-install.tsv"
+  for action in install uninstall; do
+    ! "$REPO_ROOT/tooling/scripts/$action.sh" --project "$scope_project" > "$TEST_ROOT/scope" 2>&1 || fail "$action accepted an unrelated backup"
+    grep -Fq 'invalid project installation ledger' "$TEST_ROOT/scope" || fail "$action missed the bad project ledger"
+    assert_link "$scope_project/AGENTS.md"
+    grep -Fxq keep "$scope_project/notes.md" || fail "$action changed an unrelated file"
+  done
+done
+
 echo "scenario 1: clean global install"
 DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$REPO_ROOT/tooling/scripts/install.sh" --global >/dev/null
 assert_link "$home_dir/.agents/rules"
@@ -297,6 +326,10 @@ done
 retry_remove() {
   DOTAGENTS_HOME="$retry_home" XDG_STATE_HOME="$retry_state" "$REPO_ROOT/tooling/scripts/uninstall.sh" --global
 }
+DOTAGENTS_HOME="$retry_home" XDG_STATE_HOME="$retry_state" "$REPO_ROOT/tooling/scripts/uninstall.sh" --global --dry-run > "$TEST_ROOT/preview"
+grep -Fxq "Would remove managed link: $retry_home/.claude/first" "$TEST_ROOT/preview" || fail 'removal preview missed an owned link'
+grep -Fxq "Would restore backup: $retry_home/.claude/first.backup -> $retry_home/.claude/first" "$TEST_ROOT/preview" || fail 'removal preview missed a backup'
+assert_link "$retry_home/.claude/first"
 if PATH="$failure_bin:$PATH" INSTALL_TEST_FAIL_RESTORE="$retry_home/.claude/second.backup" retry_remove >/dev/null 2>&1; then
   fail 'failed backup restore reported success'
 fi

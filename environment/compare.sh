@@ -111,7 +111,12 @@ real_ln="$(command -v ln)"
 export ENVIRONMENT_COMPARE_REAL_LN="$real_ln" ENVIRONMENT_COMPARE_FAIL_TARGET="$TEST_ROOT/failure-home/.codex/AGENTS.md"
 cat > "$TEST_ROOT/failure-bin/ln" <<'STUB'
 #!/usr/bin/env bash
-[[ "${@: -1}" != "$ENVIRONMENT_COMPARE_FAIL_TARGET" ]] || exit 1
+target="${@: -1}"
+if [[ "$target" == */ ]]; then
+  source_path="${@: -2:1}"
+  target="${target%/}/${source_path##*/}"
+fi
+[[ "$target" != "$ENVIRONMENT_COMPARE_FAIL_TARGET" ]] || exit 1
 exec "$ENVIRONMENT_COMPARE_REAL_LN" "$@"
 STUB
 chmod +x "$TEST_ROOT/failure-bin/ln"
