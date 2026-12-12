@@ -1,7 +1,7 @@
 # Copy only reviewed options into your own config.toml.
 # Keep credentials in environment variables or the tool's secure auth store.
-model = "gpt-6.1-sol"
-model_reasoning_effort = "high"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "ultra"
 service_tier = "fast"
 
 # These permission defaults are independent of the model settings above.

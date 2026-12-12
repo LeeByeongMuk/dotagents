@@ -6,9 +6,11 @@
 
 ## 설정 예제 적용
 
-[config.example.toml](config.example.toml)은 모델, 추론 수준, 서비스 티어와 권한의 선택 예제입니다. 계정에서 사용할 수 있는 모델과 원하는 값만 기존 `~/.codex/config.toml`에 반영합니다. 파일 전체를 덮어쓰면 MCP와 앱 설정이 사라질 수 있으므로 필요한 키만 옮깁니다. 권한 예제는 `on-request`와 `workspace-write`이고, 기존 사용자의 `never`와 `danger-full-access` 같은 선택은 모델 설정과 별개로 유지합니다.
+[config.example.toml](config.example.toml)은 여러 작업을 나눠 진행하는 코드 검토와 구현에 맞춰 GPT-6.3 Astra와 `ultra`를 사용합니다. Ultra는 하위 에이전트를 활용하며 사용량이 늘 수 있습니다. 계정과 클라이언트마다 선택지가 다르므로 CLI의 `/model`에서 모델과 추론 수준을 확인하세요. [공식 모델 안내](https://learn.chatgpt.com/docs/models?surface=cli)
 
-인증값, 프로젝트 경로, 앱이 생성한 로컬 런타임 설정은 예제에 넣지 않습니다. 설정 키의 지원 여부는 [공식 설정 참조](https://learn.chatgpt.com/docs/config-file/config-reference)를 확인합니다.
+1. `~/.codex/config.toml`에서 첫 번째 표 헤더(`[...]`) 앞의 `model`과 `model_reasoning_effort` 값을 예제에 맞게 바꿉니다. 키가 없으면 그 위치에 추가합니다. `CODEX_HOME`을 지정했다면 그 디렉터리의 파일을 사용합니다.
+2. 기존 권한, 서비스 티어, MCP와 앱 설정은 그대로 둡니다. 예제의 `service_tier`, `approval_policy`, `sandbox_mode`는 각각 별도 선택입니다. 인증값과 기기별 설정은 예제에 넣지 않습니다.
+3. 새 CLI 세션에서 `/model`로 적용 결과를 확인합니다. 프로젝트의 `.codex/config.toml`이나 명령행 옵션이 사용자 설정을 재정의할 수 있습니다. 계획 모드는 `plan_mode_reasoning_effort`를 지정하지 않으면 자체 기본값을 사용합니다. [공식 설정 참조](https://learn.chatgpt.com/docs/config-file/config-reference)
 
 ## 간단한 작업용 CLI 프로필
 
