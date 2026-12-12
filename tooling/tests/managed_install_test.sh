@@ -81,6 +81,35 @@ grep -q 'added after installation' "$home_dir/.agents/skills/added-by-tool/SKILL
 doctor || fail 'leftover user-owned directories imply an installation'
 grep -q '^skip: host entry points' "$TEST_ROOT/output" || fail 'doctor inferred ownership from a shared directory'
 
+echo 'scenario: overlapping writers cannot replace the installation ledger'
+use_home overlap
+mkdir -p "$home_dir/.claude" "$TEST_ROOT/overlap-bin"
+printf 'original\n' > "$home_dir/.claude/CLAUDE.md"
+cat > "$TEST_ROOT/overlap-bin/mv" <<'WRAPPER'
+#!/usr/bin/env bash
+set -euo pipefail
+export PATH="$ORIGINAL_PATH"
+if [[ "$2" == "$XDG_STATE_HOME/dotagents/install.tsv" && ! -e "$OTHER_OUTPUT" ]]; then
+  # Run a competing writer after links have changed but before the ledger is
+  # published. Restoring PATH prevents recursive interception of its own mv.
+  if "$OTHER_SCRIPT" --global ${OTHER_OPTION:-} > "$OTHER_OUTPUT" 2>&1; then
+    echo "competing writer succeeded" >&2
+    exit 1
+  fi
+fi
+exec mv "$@"
+WRAPPER
+chmod +x "$TEST_ROOT/overlap-bin/mv"
+ORIGINAL_PATH="$PATH" PATH="$TEST_ROOT/overlap-bin:$PATH" OTHER_OUTPUT="$TEST_ROOT/other-remove" \
+  OTHER_SCRIPT="$source_repo/tooling/scripts/uninstall.sh" install_managed --force
+grep -Fq 'installation lock' "$TEST_ROOT/other-remove" || fail 'uninstall entered an active installation'
+[[ ! -e "$manifest.lock" ]] || fail 'install retained its lock'
+ORIGINAL_PATH="$PATH" PATH="$TEST_ROOT/overlap-bin:$PATH" OTHER_OUTPUT="$TEST_ROOT/other-install" \
+  OTHER_SCRIPT="$source_repo/tooling/scripts/install.sh" OTHER_OPTION=--force remove
+grep -Fq 'installation lock' "$TEST_ROOT/other-install" || fail 'install entered an active removal'
+[[ ! -e "$manifest.lock" && ! -e "$manifest" && ! -e "$metadata" ]] || fail 'removal left records or a lock'
+[[ "$(cat "$home_dir/.claude/CLAUDE.md")" == original && -z "$(find "$home_dir" -type l)" ]] || fail 'overlap lost the backup or orphaned links'
+
 echo 'scenario: a hook registration must belong to one valid JSON document'
 use_home invalid-settings
 install_managed
@@ -664,6 +693,7 @@ for signal in error INT TERM; do
     fi
     [[ ! -L "$home_dir/.claude/CLAUDE.md" && "$(cat "$home_dir/.claude/CLAUDE.md")" == 'original host rules' ]] || fail "$stage $signal lost original host file"
     [[ ! -e "$manifest" && ! -e "$metadata" ]] || fail "$stage $signal committed partial state"
+    [[ ! -e "$manifest.lock" ]] || fail "$stage $signal left the installation locked"
     [[ ! -e "$home_dir/.claude/settings.json" && ! -e "$home_dir/.codex/hooks.json" ]] || fail "$stage $signal left uncommitted seeds"
     [[ -d "$home_dir/.agents/skills/foreign" ]] || fail "$stage $signal lost foreign content"
     [[ -z "$(find "$home_dir" -type l -print)" ]] || fail "$stage $signal left installed links"

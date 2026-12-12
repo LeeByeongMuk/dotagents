@@ -52,6 +52,13 @@ else
 fi
 
 metadata="${manifest}.meta.tsv"
+if [[ "$DRY_RUN" -eq 0 ]]; then
+  if [[ ! -e "${manifest%/*}" ]]; then
+    echo "Nothing to remove: install manifest not found."
+    exit 0
+  fi
+  acquire_install_lock "$manifest"
+fi
 # After the last link and exclusion are settled, the ledger itself becomes
 # the completion marker. It survives until the final sidecar is gone, so a
 # retry after either unlink can finish without revisiting any user targets.
@@ -61,7 +68,7 @@ finish_removal() {
     unlink "$metadata"
   fi
   unlink "$manifest"
-  rmdir "$(dirname "$manifest")" 2>/dev/null || true
+  remove_empty_state_dir="${manifest%/*}"
   echo "User-owned settings seeds and shared directories were preserved; remove the hook registration manually if no longer needed."
 }
 
@@ -178,7 +185,7 @@ else
   fi
   manifest_dir="$(dirname "$manifest")"
   if [[ "$recorded_layout" != managed && "$MODE" == "global" && "$manifest_dir" == */dotagents ]]; then
-    rmdir "$manifest_dir" 2>/dev/null || true
+    remove_empty_state_dir="$manifest_dir"
   fi
 fi
 echo "Uninstall complete."

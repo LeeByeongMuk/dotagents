@@ -30,6 +30,32 @@ for action in install uninstall; do
 done
 [[ -z "$(ls -A "$scope_project")$(ls -A "$home_dir")" && ! -e "$state_dir" ]] || fail 'mixed scopes changed files'
 
+echo 'scenario: project writers share a lock and interruptions during acquisition release it'
+project_lock="$scope_project/.dotagents-install.tsv.lock"
+mkdir "$project_lock" "$TEST_ROOT/lock-bin"
+cat > "$TEST_ROOT/lock-bin/mkdir" <<'WRAPPER'
+#!/usr/bin/env bash
+set -eu
+export PATH="$ORIGINAL_PATH"
+mkdir "$@"
+if [[ "$1" == "$PROJECT_LOCK" ]]; then kill -TERM "$PPID"; fi
+WRAPPER
+chmod +x "$TEST_ROOT/lock-bin/mkdir"
+for action in install uninstall; do
+  script="$REPO_ROOT/tooling/scripts/$action.sh"
+  ! "$script" --project "$scope_project" > "$TEST_ROOT/scope" 2>&1 || fail "$action ignored a held project lock"
+  grep -Fq 'installation lock' "$TEST_ROOT/scope" || fail "$action did not report the held lock"
+  "$script" --project "$scope_project" --dry-run > /dev/null
+  [[ -d "$project_lock" ]] || fail "$action released another writer's lock"
+done
+rmdir "$project_lock"
+for action in install uninstall; do
+  status=0
+  ORIGINAL_PATH="$PATH" PATH="$TEST_ROOT/lock-bin:$PATH" PROJECT_LOCK="$project_lock" \
+    "$REPO_ROOT/tooling/scripts/$action.sh" --project "$scope_project" > "$TEST_ROOT/scope" 2>&1 || status=$?
+  [[ "$status" -eq 143 && -z "$(ls -A "$scope_project")" ]] || fail "$action did not stop cleanly on acquisition"
+done
+
 echo 'scenario: project restoration cannot move an unrelated sibling'
 printf 'keep\n' > "$scope_project/notes.md"
 ln -s "$REPO_ROOT/README.md" "$scope_project/AGENTS.md"

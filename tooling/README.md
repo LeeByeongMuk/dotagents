@@ -46,7 +46,7 @@
 ## 구현의 공통 원본
 
 - `scripts/lib/owned-skills.sh`: 설치기와 진단기가 사용하는 owned 스킬 디렉터리 열거
-- `scripts/lib/install-layout.sh`: 고정 설치 항목과 레이아웃·소유권 판정, managed 제외 기록 읽기
+- `scripts/lib/install-layout.sh`: 고정 설치 항목과 레이아웃·소유권 판정, managed 제외 기록 읽기, 설치와 제거의 동시 쓰기 방지
 - `scripts/check-owned-skills.sh`: owned 원본·발견용 별칭·registry의 일관성 검사
 - `scripts/external_skills.py`: 외부 스킬 명령의 구현. 레지스트리 ID 검사, 변경 잠금, 기록 쓰기는 전역 MCP 서버 명령(`scripts/mcp_servers.py`)도 함께 사용
 

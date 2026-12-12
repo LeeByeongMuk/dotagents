@@ -81,6 +81,10 @@ for path in "$target_root" "$REPO_ROOT"; do
   [[ "$path" != *$'\t'* && "$path" != *$'\n'* && "$path" != *'|'* ]] || fail "installation paths cannot contain tabs, newlines or pipes"
 done
 metadata="${manifest}.meta.tsv"
+install_lock=""
+if [[ "$DRY_RUN" -eq 0 && -d "${manifest%/*}" ]]; then
+  acquire_install_lock "$manifest"
+fi
 read_install_layout "$manifest" "$target_root" "$MODE" || fail "invalid installation metadata; restore it before continuing"
 if [[ "$MODE" == global ]]; then
   if [[ "$recorded_layout" != managed && -f "$manifest" ]]; then
@@ -329,7 +333,16 @@ if [[ ${#conflicts[@]} -gt 0 && "$FORCE" -ne 1 ]]; then
   exit 2
 fi
 
-mkdir -p "$(dirname "$manifest")"
+if [[ -z "$install_lock" ]]; then
+  # A first install creates the state path only after a clean preflight.
+  # Do not apply that empty plan over a concurrent installer's new records.
+  mkdir -p "${manifest%/*}"
+  acquire_install_lock "$manifest"
+  [[ "$recorded_layout" == unrecorded && -z "${recorded_exclusions:-}" ]] || fail "installation changed during preflight; rerun to review it"
+  for path in "$manifest" "$metadata" "$excluded_record"; do
+    [[ ! -e "$path" && ! -L "$path" ]] || fail "installation changed during preflight; rerun to review it"
+  done
+fi
 transaction_dir="$(mktemp -d "${manifest}.transaction.XXXXXX")"
 temp_manifest="$transaction_dir/install.tsv"
 committed=0
@@ -343,7 +356,8 @@ seed_dirs=()
 
 finish_install() {
   local status=$? index kind original destination rollback_failed=0
-  trap - EXIT INT TERM
+  trap - EXIT
+  trap '' INT TERM
   set +e
   if [[ "$committed" -ne 1 ]]; then
     echo "Installation failed; rolling back changes." >&2
@@ -407,6 +421,7 @@ finish_install() {
   else
     echo "Rollback incomplete; recovery files kept in: $transaction_dir" >&2
   fi
+  release_install_lock || status=1
   exit "$status"
 }
 

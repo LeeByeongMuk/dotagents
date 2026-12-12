@@ -2,6 +2,35 @@
 MANAGED_LEDGER_HEADER='# dotagents-layout=managed-v1'
 REMOVAL_HEADER='# dotagents-removal-complete-v1'
 
+# All writers of one ledger share the lock, including rollback and removal
+# retries. Read-only callers never create a state directory or lock.
+release_install_lock() {
+  rmdir "$install_lock" || {
+    echo "error: could not release installation lock: $install_lock" >&2
+    return 1
+  }
+  if [[ -n "$remove_empty_state_dir" ]]; then
+    rmdir "$remove_empty_state_dir" 2>/dev/null || true
+  fi
+}
+
+acquire_install_lock() {
+  local interrupted=0
+  install_lock="${1}.lock"
+  remove_empty_state_dir=""
+  # Defer a stop until we know whether this invocation owns the directory.
+  trap 'interrupted=130' INT
+  trap 'interrupted=143' TERM
+  if ! mkdir "$install_lock" 2>/dev/null; then
+    echo "error: cannot acquire installation lock: $install_lock; check for another install or uninstall before retrying" >&2
+    exit 1
+  fi
+  trap release_install_lock EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  if [[ "$interrupted" -ne 0 ]]; then exit "$interrupted"; fi
+}
+
 # Fixed installation declarations and the bounded global managed-layout contract.
 # Format: target relative to home/project | source | kind | diagnostic label.
 fixed_install_entries() {
