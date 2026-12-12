@@ -618,6 +618,22 @@ WRAPPER
   chmod +x "$failure_bin/$operation"
 done
 
+echo 'scenario: interrupted managed removal preserves the remaining links and exclusions'
+use_home stop-removal
+mkdir -p "$home_dir/.claude"
+printf '%s\n' 'original host rules' > "$home_dir/.claude/CLAUDE.md"
+install_managed --force --exclude .gemini/GEMINI.md
+status=0
+PATH="$failure_bin:$PATH" FAIL_OPERATION=mv FAIL_TARGET="$home_dir/.claude/CLAUDE.md" FAIL_SIGNAL=TERM remove || status=$?
+[[ "$status" -eq 143 && ! -e "$manifest.lock" ]] || fail 'interrupted removal did not stop cleanly'
+[[ "$(cat "$home_dir/.claude/CLAUDE.md")" == 'original host rules' ]] || fail 'lost restored host file'
+[[ -L "$home_dir/.codex/AGENTS.md" && -f "$metadata" && -f "$manifest.excluded.tsv" ]] || fail 'lost pending work or sidecars'
+grep -Fxq '# dotagents-layout=managed-v1' "$manifest" || fail 'lost managed ledger header'
+! grep -Fq "$home_dir/.claude/CLAUDE.md" "$manifest" || fail 'completed row remained pending'
+remove
+[[ ! -e "$manifest" && ! -e "$metadata" && ! -e "$manifest.excluded.tsv" && -z "$(find "$home_dir" -type l)" ]] || fail 'retry left records or links'
+[[ "$(cat "$home_dir/.claude/CLAUDE.md")" == 'original host rules' ]] || fail 'retry touched the restored file'
+
 echo 'scenario: a concurrent directory or identical link is never entered or rolled back'
 for kind in directory symlink; do
   use_home "late-link-$kind"

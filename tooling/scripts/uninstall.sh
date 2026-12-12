@@ -126,15 +126,20 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   exit 0
 fi
 
-remaining="${manifest}.remaining.$$"
-: > "$remaining"
+# Finish the current row and save all untouched rows before honoring a stop.
+# A missing target on a later run cannot prove that we unlinked it ourselves.
+stop_status=0
+trap 'stop_status=129' HUP
+trap 'stop_status=130' INT
+trap 'stop_status=143' TERM
+remaining="$(mktemp "${manifest}.remaining.XXXXXX")"
 if [[ "$recorded_layout" == managed ]]; then
   printf '%s\n' "$MANAGED_LEDGER_HEADER" > "$remaining"
 fi
 # A failed restore must leave the original owned link available for retry.
 remove_link() {
   local target="$1" source="$2" backup="$3"
-  unlink "$target" || return 1
+  finish_file_operation unlink "$target" || return 1
   if [[ "$backup" == "-" || ( ! -e "$backup" && ! -L "$backup" ) ]]; then
     return 0
   fi
@@ -142,20 +147,21 @@ remove_link() {
     echo "Target changed during removal; preserved backup at $backup" >&2
     return 1
   fi
-  if mv "$backup" "$target"; then
+  if finish_file_operation mv "$backup" "$target"; then
     echo "Restored backup: $target"
     return 0
   fi
   if [[ ! -e "$target" && ! -L "$target" ]]; then
-    ln -s "$source" "$target" || echo "Could not restore the owned link at $target; original backup is at $backup" >&2
+    finish_file_operation ln -s "$source" "$target" || echo "Could not restore the owned link at $target; original backup is at $backup" >&2
   fi
   return 1
 }
 
 removal_failed=0
+has_remaining=0
 while IFS=$'\t' read -r target source backup; do
   [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
-  if [[ "$removal_failed" -eq 0 ]]; then
+  if [[ "$removal_failed" -eq 0 && "$stop_status" -eq 0 ]]; then
     if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
       if remove_link "$target" "$source" "$backup"; then continue; fi
       removal_failed=1
@@ -164,12 +170,17 @@ while IFS=$'\t' read -r target source backup; do
     fi
   fi
   write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" >> "$remaining"
+  has_remaining=1
 done <<< "$recorded_entries"
 
 # Publish the remaining rows even when none are left. A failed final unlink
 # can then be retried without inspecting user files that were already restored.
-mv "$remaining" "$manifest"
-if [[ -s "$manifest" ]] && { [[ "$recorded_layout" != managed ]] || grep -Fvxq -- "$MANAGED_LEDGER_HEADER" "$manifest"; }; then
+finish_file_operation mv "$remaining" "$manifest"
+if [[ "$stop_status" -ne 0 ]]; then
+  echo "Removal interrupted; rerun uninstall to finish using $manifest" >&2
+  exit "$stop_status"
+fi
+if [[ "$has_remaining" -eq 1 ]]; then
   [[ "$removal_failed" -eq 0 ]] || fail "removal stopped; remaining targets are recorded in $manifest for retry"
   echo "Some entries were preserved; see $manifest" >&2
 else
@@ -178,7 +189,7 @@ else
       unlink "${manifest}.excluded.tsv"
     fi
     printf '%s\n' "$REMOVAL_HEADER" "$target_root" > "$remaining"
-    mv "$remaining" "$manifest"
+    finish_file_operation mv "$remaining" "$manifest"
     finish_removal
   else
     unlink "$manifest"
@@ -188,4 +199,5 @@ else
     remove_empty_state_dir="$manifest_dir"
   fi
 fi
+if [[ "$stop_status" -ne 0 ]]; then exit "$stop_status"; fi
 echo "Uninstall complete."

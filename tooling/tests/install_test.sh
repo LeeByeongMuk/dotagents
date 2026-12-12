@@ -38,7 +38,7 @@ cat > "$TEST_ROOT/lock-bin/mkdir" <<'WRAPPER'
 set -eu
 export PATH="$ORIGINAL_PATH"
 mkdir "$@"
-if [[ "$1" == "$PROJECT_LOCK" ]]; then kill -TERM "$PPID"; fi
+if [[ "$1" == "$PROJECT_LOCK" ]]; then kill -s "$LOCK_SIGNAL" "$PPID"; fi
 WRAPPER
 chmod +x "$TEST_ROOT/lock-bin/mkdir"
 for action in install uninstall; do
@@ -50,10 +50,12 @@ for action in install uninstall; do
 done
 rmdir "$project_lock"
 for action in install uninstall; do
-  status=0
-  ORIGINAL_PATH="$PATH" PATH="$TEST_ROOT/lock-bin:$PATH" PROJECT_LOCK="$project_lock" \
-    "$REPO_ROOT/tooling/scripts/$action.sh" --project "$scope_project" > "$TEST_ROOT/scope" 2>&1 || status=$?
-  [[ "$status" -eq 143 && -z "$(ls -A "$scope_project")" ]] || fail "$action did not stop cleanly on acquisition"
+  for signal in HUP TERM; do
+    status=0
+    ORIGINAL_PATH="$PATH" PATH="$TEST_ROOT/lock-bin:$PATH" PROJECT_LOCK="$project_lock" LOCK_SIGNAL="$signal" \
+      "$REPO_ROOT/tooling/scripts/$action.sh" --project "$scope_project" > "$TEST_ROOT/scope" 2>&1 || status=$?
+    [[ "$status" -eq $((128 + $(kill -l "$signal"))) && -z "$(ls -A "$scope_project")" ]] || fail "$action did not stop cleanly on $signal during acquisition"
+  done
 done
 
 echo 'scenario: project restoration cannot move an unrelated sibling'
@@ -330,6 +332,11 @@ EOF
 cat > "$failure_bin/unlink" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$1" == "${INSTALL_TEST_FAIL_UNLINK:-}" ]]; then exit 73; fi
+if [[ "$1" == "${INSTALL_TEST_INTERRUPT_UNLINK:-}" ]]; then
+  "$INSTALL_TEST_REAL_UNLINK" "$@" || exit 74
+  kill -s "$INSTALL_TEST_SIGNAL" "$PPID"
+  exit 0
+fi
 exec "$INSTALL_TEST_REAL_UNLINK" "$@"
 EOF
 cat > "$failure_bin/date" <<'EOF'
@@ -374,6 +381,27 @@ for link in second third; do
 done
 [[ ! -e "$retry_manifest" ]] || fail 'retry left the completed ledger'
 
+echo "scenario: interrupted removal finishes the current backup and records only untouched rows"
+for signal in HUP INT TERM; do
+  project="$TEST_ROOT/stop-removal-$signal"
+  ledger="$project/.dotagents-install.tsv"
+  mkdir "$project"
+  printf '%s\n' 'original project rules' > "$project/AGENTS.md"
+  "$REPO_ROOT/tooling/scripts/install.sh" --project "$project" --force >/dev/null
+  awk -F '\t' 'found {print} $1 == "AGENTS.md" {found=1}' "$ledger" > "$TEST_ROOT/pending"
+  status=0
+  PATH="$failure_bin:$PATH" INSTALL_TEST_INTERRUPT_UNLINK="$project/AGENTS.md" INSTALL_TEST_SIGNAL="$signal" \
+    "$REPO_ROOT/tooling/scripts/uninstall.sh" --project "$project" > "$TEST_ROOT/interrupted" 2>&1 || status=$?
+  [[ "$status" -eq $((128 + $(kill -l "$signal"))) ]] || fail "$signal returned status $status"
+  [[ ! -L "$project/AGENTS.md" && "$(cat "$project/AGENTS.md")" == 'original project rules' ]] || fail "$signal skipped backup restoration"
+  assert_link "$project/CLAUDE.md"
+  cmp -s "$ledger" "$TEST_ROOT/pending" || fail "$signal left incorrect rows for retry"
+  [[ ! -e "$ledger.lock" ]] || fail "$signal left a lock after removal"
+  ! compgen -G "$ledger.remaining.*" >/dev/null || fail "$signal left a temporary ledger"
+  "$REPO_ROOT/tooling/scripts/uninstall.sh" --project "$project" >/dev/null
+  [[ ! -e "$ledger" && -z "$(find "$project" -type l)" && "$(cat "$project/AGENTS.md")" == 'original project rules' ]] || fail "$signal retry did not finish safely"
+done
+
 echo "scenario: project removal can retry a failed final ledger cleanup"
 cleanup_project="$TEST_ROOT/project-cleanup-retry"
 mkdir "$cleanup_project"
@@ -389,7 +417,7 @@ fi
 [[ ! -e "$cleanup_manifest" && "$(cat "$cleanup_project/AGENTS.md")" == 'original project rules' ]] || fail 'project cleanup retry did not preserve the restored file'
 
 echo "scenario 12: failed or interrupted forced installs restore originals before retry"
-for interruption in error TERM INT; do
+for interruption in error TERM INT HUP; do
   failed_project="$TEST_ROOT/failed-project-$interruption"
   mkdir -p "$failed_project"
   printf '%s\n' 'original project rules' > "$failed_project/AGENTS.md"

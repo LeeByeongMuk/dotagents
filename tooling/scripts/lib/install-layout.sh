@@ -2,9 +2,17 @@
 MANAGED_LEDGER_HEADER='# dotagents-layout=managed-v1'
 REMOVAL_HEADER='# dotagents-removal-complete-v1'
 
+# A terminal can signal the whole process group. Let the calling shell handle
+# the stop after it knows whether this filesystem operation succeeded.
+finish_file_operation() (
+  trap '' HUP INT TERM
+  exec "$@"
+)
+
 # All writers of one ledger share the lock, including rollback and removal
 # retries. Read-only callers never create a state directory or lock.
 release_install_lock() {
+  trap '' HUP INT TERM
   rmdir "$install_lock" || {
     echo "error: could not release installation lock: $install_lock" >&2
     return 1
@@ -19,13 +27,15 @@ acquire_install_lock() {
   install_lock="${1}.lock"
   remove_empty_state_dir=""
   # Defer a stop until we know whether this invocation owns the directory.
+  trap 'interrupted=129' HUP
   trap 'interrupted=130' INT
   trap 'interrupted=143' TERM
-  if ! mkdir "$install_lock" 2>/dev/null; then
+  if ! finish_file_operation mkdir "$install_lock" 2>/dev/null; then
     echo "error: cannot acquire installation lock: $install_lock; check for another install or uninstall before retrying" >&2
     exit 1
   fi
   trap release_install_lock EXIT
+  trap 'exit 129' HUP
   trap 'exit 130' INT
   trap 'exit 143' TERM
   if [[ "$interrupted" -ne 0 ]]; then exit "$interrupted"; fi

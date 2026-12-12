@@ -357,7 +357,7 @@ seed_dirs=()
 finish_install() {
   local status=$? index kind original destination rollback_failed=0
   trap - EXIT
-  trap '' INT TERM
+  trap '' HUP INT TERM
   set +e
   if [[ "$committed" -ne 1 ]]; then
     echo "Installation failed; rolling back changes." >&2
