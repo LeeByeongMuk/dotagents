@@ -101,7 +101,7 @@ make install-dry
 make install
 ```
 
-수정된 대상 때문에 ledger가 남으면 먼저 해당 대상과 백업을 검토해 제거를 완료해야 합니다. managed 설정 symlink나 공유 부모 symlink도 사용자의 검토 없이 자동 변환하지 않습니다.
+legacy 기록은 다시 설치에 쓰이지 않습니다. 그래서 제거기는 사용자가 바꾸거나 지운 대상을 건드리지 않고 그 행을 기록에서 내려놓습니다. 교체 전 백업이 남아 있으면 옮기지 않고 경로를 출력합니다. 이렇게 남은 파일은 이후 managed 설치에서 일반 충돌로 다룹니다. managed 설정 symlink나 공유 부모 symlink도 사용자의 검토 없이 자동 변환하지 않습니다.
 
 managed 제거는 기록된 링크와 그 백업만 처리합니다. 외부 스킬, 공유 디렉터리, 사용자가 바꾼 대상과 설정 seed는 남깁니다. 마지막 링크를 처리하면 제외 기록을 지우고 ledger에 제거 완료 표식(`# dotagents-removal-complete-v1`)과 설치 홈을 기록합니다. 이어서 metadata와 ledger를 순서대로 지웁니다. 이 단계가 중단되면 같은 홈에서 `./tooling/scripts/uninstall.sh --global`을 다시 실행해 남은 기록을 정리합니다. 제외해 둔 경로의 파일은 건드리지 않습니다. 남은 seed의 hook 등록은 자동 삭제하지 않으므로 dotagents hook을 더 이상 쓰지 않으면 사용자 설정에서 직접 제거해야 합니다. 설정 파일을 통째로 지우거나 다른 hook을 변경할 필요는 없습니다.
 

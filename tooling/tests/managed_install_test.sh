@@ -260,6 +260,35 @@ printf '%s\n' 'unrelated rule' > "$home_dir/.agents/rules/git.md"
 doctor || fail 'foreign shared directory was treated as managed installation'
 grep -q '^skip: host entry points' "$TEST_ROOT/output" || fail 'foreign source-looking directory was inferred as installed'
 
+echo 'scenario: legacy removal lets go of targets the user changed so the migration can finish'
+use_home legacy-changed
+mkdir -p "$(dirname "$manifest")" "$home_dir/.claude" "$home_dir/.codex" "$home_dir/.gemini"
+kept_backup="$home_dir/.claude/CLAUDE.md.dotagents-backup.20260101000000"
+ln -s "$source_repo/dist/gemini/GEMINI.md" "$home_dir/.gemini/GEMINI.md"
+printf '%s\n' 'original gemini rules' > "$home_dir/.gemini/GEMINI.md.backup"
+printf '%s\n' 'user rules written after install' > "$home_dir/.claude/CLAUDE.md"
+printf '%s\n' 'original claude rules' > "$kept_backup"
+{
+  printf '%s\t%s\t%s\n' "$home_dir/.gemini/GEMINI.md" "$source_repo/dist/gemini/GEMINI.md" "$home_dir/.gemini/GEMINI.md.backup"
+  printf '%s\t%s\t%s\n' "$home_dir/.claude/CLAUDE.md" "$source_repo/dist/claude/CLAUDE.md" "$kept_backup"
+  printf '%s\t%s\t-\n' "$home_dir/.codex/AGENTS.md" "$source_repo/dist/codex/AGENTS.md"
+} > "$manifest"
+! install_managed || fail 'managed install ignored a previous installation'
+grep -Fq 'previous installation found' "$TEST_ROOT/output" || fail 'the previous installation was not named'
+remove || fail 'legacy removal failed over changed targets'
+grep -Fxq "Released modified or missing target: $home_dir/.claude/CLAUDE.md" "$TEST_ROOT/output" || fail 'a replaced legacy target was not reported'
+grep -Fxq "Its earlier backup remains at: $kept_backup" "$TEST_ROOT/output" || fail 'the backup of a replaced legacy target was not reported'
+grep -Fxq "Released modified or missing target: $home_dir/.codex/AGENTS.md" "$TEST_ROOT/output" || fail 'a deleted legacy target was not reported'
+[[ ! -L "$home_dir/.gemini/GEMINI.md" && "$(cat "$home_dir/.gemini/GEMINI.md")" == 'original gemini rules' ]] || fail 'an unchanged legacy link did not get its backup back'
+[[ "$(cat "$home_dir/.claude/CLAUDE.md")" == 'user rules written after install' ]] || fail 'legacy removal changed a user file'
+[[ "$(cat "$kept_backup")" == 'original claude rules' ]] || fail 'legacy removal moved a backup it could not restore'
+[[ ! -e "$home_dir/.codex/AGENTS.md" && ! -L "$home_dir/.codex/AGENTS.md" ]] || fail 'legacy removal recreated a deleted target'
+[[ ! -e "$state_dir/dotagents" ]] || fail 'legacy removal kept records for targets the user changed'
+! install_managed || fail 'managed install replaced kept user files without a choice'
+grep -Fq 'Conflicts detected' "$TEST_ROOT/output" || fail 'kept user files did not become ordinary conflicts'
+install_managed --exclude .claude/CLAUDE.md --exclude .gemini/GEMINI.md
+doctor || fail 'migration after releasing changed targets failed'
+
 echo 'scenario: symlinked shared parents and settings are fail-closed'
 for parent in .agents .agents/skills .claude; do
   use_home "unsafe-${parent//\//-}"

@@ -165,6 +165,15 @@ while IFS=$'\t' read -r target source backup; do
     if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
       if remove_link "$target" "$source" "$backup"; then continue; fi
       removal_failed=1
+    elif [[ "$recorded_layout" == legacy ]]; then
+      # No installer reads a previous global ledger again, so a row kept for
+      # a target the user changed would block the move to managed for good.
+      # Leave the target and its backup alone and let go of the row.
+      echo "Released modified or missing target: $target" >&2
+      if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) ]]; then
+        echo "Its earlier backup remains at: $backup" >&2
+      fi
+      continue
     else
       echo "Skipped modified or missing target: $target" >&2
     fi
