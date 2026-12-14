@@ -686,6 +686,48 @@ WRAPPER
   chmod +x "$failure_bin/$operation"
 done
 
+echo 'scenario: replacing a skill keeps backups outside both discovery directories'
+use_home skill-backups
+for host in .agents .claude; do
+  target="$home_dir/$host/skills/usage-guide"
+  mkdir -p "$target"
+  printf '%s\n' '---' 'name: usage-guide' "description: local $host" '---' 'local instructions' > "$target/SKILL.md"
+done
+install_managed --force
+for host in .agents .claude; do
+  target="$home_dir/$host/skills/usage-guide"
+  backup="$(awk -F '\t' -v path="$target" '$1 == path { print $3 }' "$manifest")"
+  [[ "$backup" == "$home_dir/$host/.dotagents-skill-backup.usage-guide."* ]] || fail 'backup is still discoverable as a skill'
+  grep -Fq "local $host" "$backup/SKILL.md" || fail 'skill backup contents changed'
+  [[ -L "$target" && -z "$(find "$home_dir/$host/skills" -name SKILL.md)" ]] || fail 'duplicate skill under discovery root'
+done
+# Model a ledger from before skill backups moved outside skills/.
+mv "$backup" "$target.dotagents-backup.20260101000000"
+awk -F '\t' -v path="$target" 'BEGIN {OFS=FS} $1 == path {$3=$1 ".dotagents-backup.20260101000000"} {print}' "$manifest" > "$TEST_ROOT/old-backups"
+cp "$TEST_ROOT/old-backups" "$manifest"
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/before"
+install_managed --dry-run
+grep -Fq "Would move skill backup: $target.dotagents-backup." "$TEST_ROOT/output" || fail 'preview missed old skill backup'
+if PATH="$failure_bin:$PATH" FAIL_OPERATION=mv FAIL_TARGET="$metadata" FAIL_SIGNAL=error install_managed; then
+  fail 'expected metadata failure during backup relocation'
+fi
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
+cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'failed relocation lost the old skill backup or ledger'
+install_managed
+[[ -z "$(find "$home_dir/.claude/skills" -name SKILL.md)" ]] || fail 'reinstall left old backup discoverable'
+doctor || fail 'doctor rejected relocated backups'
+cp "$manifest" "$TEST_ROOT/relocated"
+for invalid in .agents/.dotagents-skill-backup.usage-guide.1 .claude/.dotagents-skill-backup.other.1; do
+  awk -F '\t' -v path="$target" -v bad="$home_dir/$invalid" 'BEGIN {OFS=FS} $1 == path {$3=bad} {print}' "$TEST_ROOT/relocated" > "$manifest"
+  ! remove || fail 'accepted a backup for another host or skill'
+  grep -Fq 'invalid global installation ledger' "$TEST_ROOT/output" || fail 'wrong backup was not diagnosed'
+done
+cp "$TEST_ROOT/relocated" "$manifest"
+install_managed --exclude .claude/skills/usage-guide
+grep -Fq 'local .claude' "$target/SKILL.md" || fail 'exclusion did not restore the relocated backup'
+remove
+grep -Fq 'local .agents' "$home_dir/.agents/skills/usage-guide/SKILL.md" || fail 'removal did not restore the shared skill'
+
 echo 'scenario: interrupted managed removal preserves the remaining links and exclusions'
 use_home stop-removal
 mkdir -p "$home_dir/.claude"

@@ -213,6 +213,16 @@ assert_link "$project_dir/.agents/skills/fsd-refactor"
 "$moved_repo/tooling/scripts/uninstall.sh" --project "$project_dir" >/dev/null
 [[ ! -e "$project_dir/.claude/skills/fsd-refactor" && ! -L "$project_dir/.claude/skills/fsd-refactor" ]] || fail "project FSD link was not removed"
 
+echo 'scenario: a project skill backup stays outside discovery and follows a project move'
+skill_project="$TEST_ROOT/skill-project"
+mkdir -p "$skill_project/.claude/skills/usage-guide"
+printf 'local skill\n' > "$skill_project/.claude/skills/usage-guide/SKILL.md"
+"$REPO_ROOT/tooling/scripts/install.sh" --project "$skill_project" --force > /dev/null
+grep -Fq $'\t.claude/.dotagents-skill-backup.usage-guide.' "$skill_project/.dotagents-install.tsv" || fail 'project skill backup is not portable'
+mv "$skill_project" "$skill_project-moved"
+"$REPO_ROOT/tooling/scripts/uninstall.sh" --project "$skill_project-moved" > /dev/null
+grep -Fxq 'local skill' "$skill_project-moved/.claude/skills/usage-guide/SKILL.md" || fail 'moved project lost its original skill'
+
 echo "scenario 8: parent path hazards fail before making partial changes"
 unsafe_global="$TEST_ROOT/unsafe-global"
 unsafe_global_state="$TEST_ROOT/unsafe-global-state"

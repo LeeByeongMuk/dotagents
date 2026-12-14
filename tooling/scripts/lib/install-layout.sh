@@ -113,7 +113,7 @@ install_records() {
   if [[ "$mode" == project ]]; then inputs+=("$manifest"); fi
   DOTAGENTS_INSTALL_ROOT="$root" awk -F '\t' -v mode="$mode" -v header="$MANAGED_LEDGER_HEADER" -v pending="$RESTORE_PENDING" '
     BEGIN { root=ENVIRON["DOTAGENTS_INSTALL_ROOT"]; OFS="\t" }
-    mode == "global" && NR == 1 && $0 == header { print; next }
+    mode == "global" && NR == 1 && $0 == header { managed=1; print; next }
     mode == "project" && FNR == NR {
       if ($1 ~ /\/\.agents$/) old_root=substr($1, 1, length($1)-8)
       else if (!fallback && match($1, /\/(AGENTS\.md|CLAUDE\.md|GEMINI\.md|\.claude\/skills\/[a-z0-9-]+)$/))
@@ -133,18 +133,26 @@ install_records() {
       if (path == "" || path ~ /(^|\/)\.\.?(\/|$)/ || path ~ /\/\/|^\/|\/$/) return ""
       return root "/" path
     }
+    # Older backups are siblings of their targets. New skill backups live
+    # one level higher, bound to the same host and the same skill name.
+    function valid_backup(target, backup,   parts, prefix, suffix) {
+      if (index(backup, target ".") == 1) {
+        suffix=substr(backup, length(target)+1)
+        return suffix == ".backup" || suffix ~ /^\.dotagents-backup\.[0-9]+(\.[0-9]+)?$/
+      }
+      if (!managed && mode != "project") return 0
+      if (split(substr(target, length(root)+2), parts, "/") != 3 ||
+          !(parts[1] == ".claude" || (managed && parts[1] == ".agents")) ||
+          parts[2] != "skills" || parts[3] !~ /^[a-z0-9][a-z0-9-]*$/) return 0
+      prefix=root "/" parts[1] "/.dotagents-skill-backup." parts[3] "."
+      return index(backup, prefix) == 1 && substr(backup, length(prefix)+1) ~ /^[0-9]+(\.[0-9]+)?$/
+    }
     {
       target=local_path($1)
       backup=(($3 == "-" || (mode == "project" && $3 == "")) ? "-" : local_path($3))
       if (NF != 3 && !(NF == 4 && $4 == pending && backup != "-")) exit 1
       if (!target || seen[target]++ || $2 !~ /^\// || $0 ~ /\|/ || !backup) exit 1
-      # A restore moves this file. Never take another target or an unrelated
-      # sibling as a backup, even in a ledger written before a project move.
-      if (backup != "-") {
-        suffix=substr(backup, length(target)+1)
-        if (seen[backup]++ || index(backup, target ".") != 1 ||
-            (suffix != ".backup" && suffix !~ /^\.dotagents-backup\.[0-9]+(\.[0-9]+)?$/)) exit 1
-      }
+      if (backup != "-" && (seen[backup]++ || !valid_backup(target, backup))) exit 1
       if (NF == 4) print target, $2, backup, pending
       else print target, $2, backup
     }

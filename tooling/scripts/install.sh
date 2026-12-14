@@ -281,6 +281,14 @@ is_current_target() {
   return 1
 }
 
+is_skill_target() {
+  [[ "${1%/*}" == "$target_root/.claude/skills" || "${1%/*}" == "$target_root/.agents/skills" ]]
+}
+
+has_sibling_skill_backup() {
+  is_skill_target "$1" && [[ "$2" == "$1".* && ( -e "$2" || -L "$2" ) ]]
+}
+
 # Previously installed targets that are now retired or excluded.
 retired=()
 if [[ -f "$manifest" ]]; then
@@ -292,6 +300,8 @@ if [[ -f "$manifest" ]]; then
       if [[ "$DRY_RUN" -eq 1 ]]; then
         preview_link_removal "$target" "$source" "$backup"
       fi
+    elif [[ "$DRY_RUN" -eq 1 ]] && has_sibling_skill_backup "$target" "$backup"; then
+      echo "Would move skill backup: $backup outside the skills directory"
     fi
   done <<< "$recorded_entries"
 fi
@@ -451,13 +461,19 @@ move_for_install() {
 }
 
 backup_target() {
-  local target="$1" suffix=0
-  backup="${target}.dotagents-backup.${timestamp}"
+  local target="$1" from="${2:-$1}" suffix=0 prefix
+  # Hosts scan skills/ for SKILL.md, including renamed directories and links.
+  if is_skill_target "$target"; then
+    prefix="${target%/skills/*}/.dotagents-skill-backup.${target##*/}"
+  else
+    prefix="${target}.dotagents-backup"
+  fi
+  backup="$prefix.$timestamp"
   while [[ -e "$backup" || -L "$backup" ]]; do
     suffix=$((suffix + 1))
-    backup="${target}.dotagents-backup.${timestamp}.${suffix}"
+    backup="$prefix.$timestamp.$suffix"
   done
-  move_for_install "$target" "$backup"
+  move_for_install "$from" "$backup"
 }
 
 for entry in "${entries[@]}"; do
@@ -465,6 +481,10 @@ for entry in "${entries[@]}"; do
   source="${entry#*|}"
   validate_target_parent "$target"
   backup="$(previous_backup "$target" 2>/dev/null || echo '-')"
+  if has_sibling_skill_backup "$target" "$backup"; then
+    backup_target "$target" "$backup"
+    echo "Moved skill backup to: $backup"
+  fi
 
   if [[ -L "$target" ]]; then
     current="$(install_link_destination "$target")"
