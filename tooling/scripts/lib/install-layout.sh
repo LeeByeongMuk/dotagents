@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 MANAGED_LEDGER_HEADER='# dotagents-layout=managed-v1'
 REMOVAL_HEADER='# dotagents-removal-complete-v1'
+RESTORE_PENDING='restore-pending-v1'
 
 # A terminal can signal the whole process group. Let the calling shell handle
 # the stop after it knows whether this filesystem operation succeeded.
@@ -110,7 +111,7 @@ install_records() {
   local -a inputs=("$manifest")
   # First pass for projects only, to recover the old root before expanding rows.
   if [[ "$mode" == project ]]; then inputs+=("$manifest"); fi
-  DOTAGENTS_INSTALL_ROOT="$root" awk -F '\t' -v mode="$mode" -v header="$MANAGED_LEDGER_HEADER" '
+  DOTAGENTS_INSTALL_ROOT="$root" awk -F '\t' -v mode="$mode" -v header="$MANAGED_LEDGER_HEADER" -v pending="$RESTORE_PENDING" '
     BEGIN { root=ENVIRON["DOTAGENTS_INSTALL_ROOT"]; OFS="\t" }
     mode == "global" && NR == 1 && $0 == header { print; next }
     mode == "project" && FNR == NR {
@@ -135,7 +136,8 @@ install_records() {
     {
       target=local_path($1)
       backup=(($3 == "-" || (mode == "project" && $3 == "")) ? "-" : local_path($3))
-      if (NF != 3 || !target || seen[target]++ || $2 !~ /^\// || $0 ~ /\|/ || !backup) exit 1
+      if (NF != 3 && !(NF == 4 && $4 == pending && backup != "-")) exit 1
+      if (!target || seen[target]++ || $2 !~ /^\// || $0 ~ /\|/ || !backup) exit 1
       # A restore moves this file. Never take another target or an unrelated
       # sibling as a backup, even in a ledger written before a project move.
       if (backup != "-") {
@@ -143,7 +145,8 @@ install_records() {
         if (seen[backup]++ || index(backup, target ".") != 1 ||
             (suffix != ".backup" && suffix !~ /^\.dotagents-backup\.[0-9]+(\.[0-9]+)?$/)) exit 1
       }
-      print target, $2, backup
+      if (NF == 4) print target, $2, backup, pending
+      else print target, $2, backup
     }
   ' "${inputs[@]}"
 }
@@ -211,7 +214,7 @@ write_install_row() {
     target="${target#"$root"/}"
     backup="${backup#"$root"/}"
   fi
-  printf '%s\t%s\t%s\n' "$target" "$source" "$backup"
+  printf '%s\t%s\t%s%s\n' "$target" "$source" "$backup" "${6:+$'\t'$6}"
 }
 
 root_link_repository() {
@@ -242,6 +245,10 @@ read_install_layout() {
     echo "error: invalid $mode installation ledger: $manifest; review its targets and backups" >&2
     return 1
   }
+  if [[ "${4:-}" != uninstall && "$recorded_entries"$'\n' == *$'\t'"$RESTORE_PENDING"$'\n'* ]]; then
+    echo "error: backup restoration pending in $manifest; rerun uninstall.sh for this $mode installation" >&2
+    return 1
+  fi
   if [[ ! -e "$metadata" && ! -L "$metadata" ]]; then
     if [[ -f "$manifest" ]] && { grep -Fqx -- "$MANAGED_LEDGER_HEADER" "$manifest" || awk -F '\t' -v root="$root" 'index($1, root "/.agents/") == 1 { found=1 } END { exit !found }' "$manifest"; }; then
       echo "error: managed installation metadata is missing: $metadata; restore it before install/remove" >&2

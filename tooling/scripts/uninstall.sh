@@ -82,7 +82,7 @@ if [[ "$MODE" == global && -f "$manifest" && ! -L "$manifest" ]] &&
   fi
   exit 0
 fi
-read_install_layout "$manifest" "$target_root" "$MODE" || fail "invalid installation metadata; restore it before removal"
+read_install_layout "$manifest" "$target_root" "$MODE" uninstall || fail "invalid installation metadata; restore it before removal"
 if [[ "$recorded_layout" == managed ]]; then
   read_install_exclusions "$manifest" "$target_root" >/dev/null || fail "review the exclusion record before removal"
 fi
@@ -111,10 +111,37 @@ if [[ ! -f "$manifest" ]]; then
   exit 0
 fi
 
-echo "Recorded targets:"
-while IFS=$'\t' read -r target source backup; do
-  [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
+# The owned link was already unlinked. Never unlink a replacement on retry,
+# even one with the same link text. A manual restoration may have finished it.
+retry_backup() {
+  local target="$1" backup="$2"
+  if [[ ! -e "$backup" && ! -L "$backup" ]]; then
+    if [[ -e "$target" || -L "$target" ]]; then
+      echo "Backup no longer present; keeping restored target: $target"
+      return 0
+    fi
+    echo "error: pending backup is missing: $backup" >&2
+    return 1
+  fi
+  if [[ -e "$target" || -L "$target" ]]; then
+    echo "error: cannot restore $backup over $target; move the replacement aside before retrying" >&2
+    return 1
+  fi
   if [[ "$DRY_RUN" -eq 1 ]]; then
+    echo "Would restore backup: $backup -> $target"
+    return 0
+  fi
+  finish_file_operation mv -n "$backup" "$target" || return 1
+  [[ ! -e "$backup" && ! -L "$backup" ]] || return 1
+  echo "Restored backup: $target"
+}
+
+echo "Recorded targets:"
+while IFS=$'\t' read -r target source backup restore_state; do
+  [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
+  if [[ "$DRY_RUN" -eq 1 && "$restore_state" == "$RESTORE_PENDING" ]]; then
+    retry_backup "$target" "$backup"
+  elif [[ "$DRY_RUN" -eq 1 ]]; then
     preview_link_removal "$target" "$source" "$backup"
   else
     echo "  $target"
@@ -136,33 +163,30 @@ remaining="$(mktemp "${manifest}.remaining.XXXXXX")"
 if [[ "$recorded_layout" == managed ]]; then
   printf '%s\n' "$MANAGED_LEDGER_HEADER" > "$remaining"
 fi
-# A failed restore must leave the original owned link available for retry.
+# Recreate the owned link for retry, or explicitly record the missing link.
 remove_link() {
   local target="$1" source="$2" backup="$3"
   finish_file_operation unlink "$target" || return 1
   if [[ "$backup" == "-" || ( ! -e "$backup" && ! -L "$backup" ) ]]; then
     return 0
   fi
-  if [[ -e "$target" || -L "$target" ]]; then
-    echo "Target changed during removal; preserved backup at $backup" >&2
-    return 1
-  fi
-  if finish_file_operation mv "$backup" "$target"; then
-    echo "Restored backup: $target"
-    return 0
-  fi
-  if [[ ! -e "$target" && ! -L "$target" ]]; then
-    finish_file_operation ln -s "$source" "$target" || echo "Could not restore the owned link at $target; original backup is at $backup" >&2
+  if retry_backup "$target" "$backup"; then return 0; fi
+  if [[ -e "$target" || -L "$target" ]] || ! finish_file_operation ln -s "$source" "$target"; then
+    restore_state="$RESTORE_PENDING"
+    echo "Could not restore the owned link at $target; backup restoration pending from $backup" >&2
   fi
   return 1
 }
 
 removal_failed=0
 has_remaining=0
-while IFS=$'\t' read -r target source backup; do
+while IFS=$'\t' read -r target source backup restore_state; do
   [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
   if [[ "$removal_failed" -eq 0 && "$stop_status" -eq 0 ]]; then
-    if ! current="$(install_link_destination "$target")"; then
+    if [[ "$restore_state" == "$RESTORE_PENDING" ]]; then
+      if retry_backup "$target" "$backup"; then continue; fi
+      removal_failed=1
+    elif ! current="$(install_link_destination "$target")"; then
       removal_failed=1
     elif [[ "$current" == "$source" ]]; then
       if remove_link "$target" "$source" "$backup"; then continue; fi
@@ -180,7 +204,7 @@ while IFS=$'\t' read -r target source backup; do
       echo "Skipped modified or missing target: $target" >&2
     fi
   fi
-  write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" >> "$remaining"
+  write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" "$restore_state" >> "$remaining"
   has_remaining=1
 done <<< "$recorded_entries"
 

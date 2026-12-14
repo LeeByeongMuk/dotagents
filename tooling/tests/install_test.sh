@@ -71,6 +71,13 @@ for other in notes.md AGENTS.md.notes; do
   done
 done
 
+for extra in $'-\trestore-pending-v1' $'AGENTS.md.backup\tunknown'; do
+  printf 'AGENTS.md\t%s\t%s\n' "$REPO_ROOT/README.md" "$extra" > "$scope_project/.dotagents-install.tsv"
+  ! "$REPO_ROOT/tooling/scripts/uninstall.sh" --project "$scope_project" > "$TEST_ROOT/scope" 2>&1 || fail 'accepted a malformed restore marker'
+  grep -Fq 'invalid project installation ledger' "$TEST_ROOT/scope" || fail 'invalid restore marker was not diagnosed'
+  assert_link "$scope_project/AGENTS.md"
+done
+
 echo "scenario 1: clean global install"
 DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$REPO_ROOT/tooling/scripts/install.sh" --global >/dev/null
 assert_link "$home_dir/.agents/rules"
@@ -318,7 +325,7 @@ EOF
 cat > "$failure_bin/mv" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "$1" == "${INSTALL_TEST_FAIL_RESTORE:-}" ]]; then exit 73; fi
+if [[ "${@: -2:1}" == "${INSTALL_TEST_FAIL_RESTORE:-}" ]]; then exit 73; fi
 if [[ "$1" == *.transaction.*/install.tsv && "${INSTALL_TEST_FAIL_MANIFEST:-}" == "$2" ]]; then
   if [[ "${INSTALL_TEST_SIGNAL:-error}" != "error" ]]; then
     "$INSTALL_TEST_REAL_MV" "$@"
@@ -380,6 +387,50 @@ for link in second third; do
   [[ "$(cat "$retry_home/.claude/$link")" == "original $link" && ! -e "$retry_home/.claude/$link.backup" ]] || fail "retry left an unrestored backup: $link"
 done
 [[ ! -e "$retry_manifest" ]] || fail 'retry left the completed ledger'
+
+echo 'scenario: retry restores a backup even when recreating the owned link also failed'
+for layout in legacy managed project; do
+  restore_home="$TEST_ROOT/restore-$layout"
+  mkdir -p "$restore_home/.claude"
+  restore_env=(env DOTAGENTS_HOME="$restore_home" XDG_STATE_HOME="$restore_home/state")
+  options=(--global)
+  ledger="$restore_home/state/dotagents/install.tsv"
+  target="$restore_home/.claude/CLAUDE.md"
+  if [[ "$layout" == project ]]; then
+    options=(--project "$restore_home")
+    ledger="$restore_home/.dotagents-install.tsv"
+    target="$restore_home/AGENTS.md"
+  fi
+  if [[ "$layout" == legacy ]]; then
+    mkdir -p "${ledger%/*}"
+    ln -s "$REPO_ROOT/README.md" "$target"
+    printf 'original\n' > "$target.backup"
+    printf '%s\t%s\t%s\n' "$target" "$REPO_ROOT/README.md" "$target.backup" > "$ledger"
+  else
+    printf 'original\n' > "$target"
+    "${restore_env[@]}" "$REPO_ROOT/tooling/scripts/install.sh" "${options[@]}" --force > /dev/null
+  fi
+  source_link="$(readlink "$target")"
+  backup="$(awk -F '\t' '$3 != "-" && NF == 3 {print $3}' "$ledger")"
+  if [[ "$layout" == project ]]; then backup="$restore_home/$backup"; fi
+  retry=("${restore_env[@]}" "$REPO_ROOT/tooling/scripts/uninstall.sh" "${options[@]}")
+  if PATH="$failure_bin:$PATH" INSTALL_TEST_FAIL_RESTORE="$backup" INSTALL_TEST_FAIL_TARGET="$target" \
+      "${retry[@]}" > "$TEST_ROOT/failed" 2>&1; then
+    fail "$layout accepted a failed restore"
+  fi
+  [[ ! -e "$target" && ! -L "$target" && -f "$backup" ]] || fail "$layout did not exercise both failures"
+  "${retry[@]}" --dry-run > "$TEST_ROOT/preview"
+  grep -Fxq "Would restore backup: $backup -> $target" "$TEST_ROOT/preview" || fail "$layout preview lost pending restore"
+  ! "${restore_env[@]}" "$REPO_ROOT/tooling/scripts/install.sh" "${options[@]}" --force > "$TEST_ROOT/failed" 2>&1 || fail "$layout installed over pending restore"
+  grep -Fq 'backup restoration pending' "$TEST_ROOT/failed" || fail "$layout did not explain pending removal"
+  # A newly arrived entry is never ours, even if it is an identical link.
+  ln -s "$source_link" "$target"
+  ! "${retry[@]}" > "$TEST_ROOT/failed" 2>&1 || fail "$layout ignored a newly occupied path"
+  [[ -L "$target" && -f "$backup" ]] || fail "$layout overwrote a replacement"
+  unlink "$target"
+  "${retry[@]}" > /dev/null
+  [[ ! -L "$target" && "$(cat "$target")" == original && ! -e "$backup" && ! -e "$ledger" ]] || fail "$layout retry did not finish"
+done
 
 echo "scenario: interrupted removal finishes the current backup and records only untouched rows"
 for signal in HUP INT TERM; do
