@@ -175,10 +175,20 @@ read_install_exclusions() {
   }
 }
 
+# Empty output means there is no link. A failed read leaves ownership unknown.
+install_link_destination() {
+  [[ -L "$1" ]] || return 0
+  readlink "$1" || {
+    echo "error: cannot read link: $1" >&2
+    return 1
+  }
+}
+
 # Reinstall and uninstall share the same ownership and backup rules.
 preview_link_removal() {
-  local target="$1" source="$2" backup="$3"
-  if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
+  local target="$1" source="$2" backup="$3" current
+  current="$(install_link_destination "$target")" || return 1
+  if [[ "$current" == "$source" ]]; then
     echo "Would remove managed link: $target"
     if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) ]]; then
       echo "Would restore backup: $backup -> $target"

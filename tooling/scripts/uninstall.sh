@@ -162,7 +162,9 @@ has_remaining=0
 while IFS=$'\t' read -r target source backup; do
   [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
   if [[ "$removal_failed" -eq 0 && "$stop_status" -eq 0 ]]; then
-    if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
+    if ! current="$(install_link_destination "$target")"; then
+      removal_failed=1
+    elif [[ "$current" == "$source" ]]; then
       if remove_link "$target" "$source" "$backup"; then continue; fi
       removal_failed=1
     elif [[ "$recorded_layout" == legacy ]]; then

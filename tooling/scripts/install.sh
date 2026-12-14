@@ -300,7 +300,8 @@ conflicts=()
 for entry in "${entries[@]}"; do
   target="${entry%%|*}"
   if [[ -e "$target" || -L "$target" ]]; then
-    if [[ -L "$target" ]] && is_managed_link "$target" "$(readlink "$target")"; then
+    current="$(install_link_destination "$target")"
+    if [[ -n "$current" ]] && is_managed_link "$target" "$current"; then
       continue
     fi
     conflicts+=("$target")
@@ -466,7 +467,7 @@ for entry in "${entries[@]}"; do
   backup="$(previous_backup "$target" 2>/dev/null || echo '-')"
 
   if [[ -L "$target" ]]; then
-    current="$(readlink "$target")"
+    current="$(install_link_destination "$target")"
     if is_managed_link "$target" "$current"; then
       if [[ "$current" == "$source" ]]; then
         write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" >> "$temp_manifest"
@@ -506,9 +507,10 @@ if [[ ${#retired[@]} -gt 0 ]]; then
   for target in "${retired[@]}"; do
     # A newly installed link may now be a parent of a retired entry.
     validate_target_parent "$target"
-    source="$(previous_source "$target" 2>/dev/null || true)"
-    backup="$(previous_backup "$target" 2>/dev/null || echo '-')"
-    if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
+    source="$(previous_source "$target")"
+    backup="$(previous_backup "$target")"
+    current="$(install_link_destination "$target")"
+    if [[ "$current" == "$source" ]]; then
       move_for_install "$target" "$transaction_dir/link.${#undo_kind[@]}"
       echo "Removed retired link: $target"
       if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) && ! -e "$target" && ! -L "$target" ]]; then

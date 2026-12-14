@@ -17,7 +17,7 @@ use_home() {
   mkdir -p "$home_dir" "$state_dir"
 }
 install_managed() { DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$source_repo/tooling/scripts/install.sh" --global --layout managed "$@" > "$TEST_ROOT/output" 2>&1; }
-remove() { DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$source_repo/tooling/scripts/uninstall.sh" --global > "$TEST_ROOT/output" 2>&1; }
+remove() { DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$source_repo/tooling/scripts/uninstall.sh" --global "$@" > "$TEST_ROOT/output" 2>&1; }
 doctor() { DOTAGENTS_HOME="$home_dir" XDG_STATE_HOME="$state_dir" "$REPO_ROOT/tooling/scripts/doctor.sh" > "$TEST_ROOT/output" 2>&1; }
 snapshot() {
   find "$@" -type d -print | LC_ALL=C sort
@@ -288,6 +288,45 @@ grep -Fxq "Released modified or missing target: $home_dir/.codex/AGENTS.md" "$TE
 grep -Fq 'Conflicts detected' "$TEST_ROOT/output" || fail 'kept user files did not become ordinary conflicts'
 install_managed --exclude .claude/CLAUDE.md --exclude .gemini/GEMINI.md
 doctor || fail 'migration after releasing changed targets failed'
+
+echo 'scenario: failed link inspection cannot release ownership or commit an exclusion'
+use_home unreadable-link
+mkdir -p "$TEST_ROOT/readlink-bin" "$home_dir/.claude" "${manifest%/*}"
+target="$home_dir/.claude/CLAUDE.md"
+source_file="$source_repo/dist/claude/CLAUDE.md"
+printf 'original instructions\n' > "$target.backup"
+ln -s "$source_file" "$target"
+printf '%s\t%s\t%s\n' "$target" "$source_file" "$target.backup" > "$manifest"
+cat > "$TEST_ROOT/readlink-bin/readlink" <<'WRAPPER'
+#!/usr/bin/env bash
+if [[ "$1" == "$UNREADABLE_LINK" ]]; then
+  if [[ "${INTERRUPT_READ:-}" == yes ]]; then kill -s TERM "$$"; fi
+  exit 73
+fi
+exec "$REAL_READLINK" "$@"
+WRAPPER
+chmod +x "$TEST_ROOT/readlink-bin/readlink"
+failed_read() {
+  REAL_READLINK="$(command -v readlink)" UNREADABLE_LINK="$target" PATH="$TEST_ROOT/readlink-bin:$PATH" "$@"
+}
+cp "$manifest" "$TEST_ROOT/legacy-before"
+! failed_read remove --dry-run || fail 'removal preview ignored readlink failure'
+! failed_read remove || fail 'unreadable legacy link was released'
+grep -Fq "cannot read link: $target" "$TEST_ROOT/output" || fail 'missing link inspection diagnostic'
+cmp -s "$manifest" "$TEST_ROOT/legacy-before" && [[ -L "$target" && -f "$target.backup" ]] || fail 'legacy retry information was lost'
+remove
+grep -Fxq 'original instructions' "$target" || fail 'retry did not restore the backup'
+install_managed --force
+unlink "$home_dir/.agents/rules"
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/before"
+! failed_read install_managed --dry-run --exclude .claude/CLAUDE.md || fail 'exclusion preview ignored readlink failure'
+if INTERRUPT_READ=yes failed_read install_managed --exclude .claude/CLAUDE.md; then
+  fail 'interrupted readlink committed an exclusion'
+fi
+snapshot "$home_dir" "$state_dir" > "$TEST_ROOT/after"
+cmp -s "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'failed link inspection changed managed files or records'
+install_managed --exclude .claude/CLAUDE.md
+grep -Fxq 'original instructions' "$target" || fail 'exclusion retry did not restore the backup'
 
 echo 'scenario: symlinked shared parents and settings are fail-closed'
 for parent in .agents .agents/skills .claude; do
