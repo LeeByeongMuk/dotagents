@@ -477,6 +477,49 @@ with tempfile.TemporaryDirectory(prefix='dotagents-mcp-test-') as directory:
     assert not retry.state.exists() and applied(retry) == {'beta': entry('beta')}
     assert calls(retry) == [add('alpha'), add('beta'), add('gamma'), remove('alpha'), remove('alpha')]
 
+    print('scenario: a failed last inclusion stays diagnosable and accepts the same retry')
+    registry(server('alpha'), server('beta'))
+    including = machine('including')
+    run(including, 'sync', '--host', 'claude', '--exclude', 'alpha', '--exclude', 'beta', '--apply')
+    include_both = ('sync', '--host', 'claude', '--include', 'alpha', '--include', 'beta', '--apply')
+    run(including, *include_both, ok=False, STUB_FAIL_AT='1')
+    assert recorded(including) == {} and excluded(including) == []
+    before = snapshot(including)
+    status = run(including, 'status', '--host', 'claude', ok=False)
+    assert 'pending: global MCP server (alpha)' in status and 'pending: global MCP server (beta)' in status
+    assert 'apply record belongs to' in run(including, *include_both, ok=False, CLAUDE_CONFIG_DIR=str(including.base))
+    assert snapshot(including) == before
+    run(including, *include_both, ok=False, STUB_FAIL_AT='3')
+    assert set(recorded(including)) == {'alpha'}
+    status = run(including, 'status', '--host', 'claude', ok=False)
+    assert 'ok: global MCP server (alpha)' in status and 'pending: global MCP server (beta)' in status
+    run(including, *include_both)
+    assert calls(including) == [add('alpha'), add('alpha'), add('beta'), add('beta')]
+    assert set(recorded(including)) == {'alpha', 'beta'}
+    run(including, 'status', '--host', 'claude')
+    assert 'not excluded' in run(including, *include_both, ok=False)
+
+    print('scenario: unfinished inclusions grant no ownership and can be cancelled')
+    for action in ('remove', 'retire', 'exclude', 'sync'):
+        registry(server('alpha'))
+        pending = machine('pending-' + action)
+        run(pending, 'sync', '--host', 'claude', '--exclude', 'alpha', '--apply')
+        run(pending, 'sync', '--host', 'claude', '--include', 'alpha', '--apply', ok=False, STUB_FAIL_AT='1')
+        if action == 'sync':
+            run(pending, 'sync', '--host', 'claude', '--apply')
+            assert set(recorded(pending)) == {'alpha'} and calls(pending) == [add('alpha'), add('alpha')]
+            continue
+        pending.config.write_text(json.dumps({'mcpServers': {'alpha': entry('alpha')}}))
+        if action == 'retire':
+            registry()
+        extra = ['--exclude', 'alpha'] if action == 'exclude' else []
+        run(pending, 'remove' if action == 'remove' else 'sync', '--host', 'claude', *extra, '--apply')
+        assert calls(pending) == [add('alpha')] and applied(pending) == {'alpha': entry('alpha')}
+        if action == 'exclude':
+            assert excluded(pending) == ['alpha'] and recorded(pending) == {}
+        else:
+            assert not pending.state.exists()
+
     print('scenario: environment variables are declared by name and applied as references')
     registry(server('alpha', env=['ALPHA_TOKEN', 'ALPHA_HOME']))
     keyed = machine('keyed')
@@ -757,6 +800,8 @@ runpy.run_path(sys.argv[0], run_name="__main__")
                     record(host='codex'), record(config='relative'), record(servers={'alpha': {'command': 'x'}}),
                     record().replace(', "excluded": ["alpha"]', ''), record(excluded=[]), record(excluded='alpha'),
                     record(excluded=['alpha', 'alpha']), record(excluded=['Not_An_ID']), record(servers=[]), record(kept=[]),
+                    record(pending_include=[]), record(pending_include='beta'), record(pending_include=['alpha']),
+                    record(pending_include=['beta', 'beta']), record(pending_include=['Not_An_ID']),
                     record().replace('"excluded":', '"excluded": ["beta"], "excluded":'),
                     definition(command=''), definition(command=' beta-server'), definition(command='beta\nserver'),
                     definition(env=['KEY', 'KEY']), definition(env=['B', 'A'])):

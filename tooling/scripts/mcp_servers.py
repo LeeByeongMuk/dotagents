@@ -40,19 +40,21 @@ PENDING = {
     "release": "no longer declared and changed since it was applied; kept on the host and no longer managed",
     "exclude": "kept out of this machine's sync by choice; only the apply record changes",
     "include": "no longer excluded on this machine; only the apply record changes",
+    "cancel": "no longer declared; cancel the unfinished inclusion without changing the host",
 }
 REMOVAL = {
     "remove": "recorded and unchanged since",
     "forget": "already absent; only the apply record changes",
     "release": "changed since it was recorded; kept on the host and no longer managed",
     "include": "the exclusion ends with the apply record; the host is not changed",
+    "cancel": "cancel the unfinished inclusion without changing the host",
 }
 # An excluded server is let go of rather than removed, whatever state it is in.
 EXCLUDED = {
     "release": "excluded on this machine; kept on the host and no longer managed",
     "forget": "excluded on this machine and already absent; only the apply record changes",
 }
-RECORD_ONLY = ("record", "forget", "release", "exclude", "include")
+RECORD_ONLY = ("record", "forget", "release", "exclude", "include", "cancel")
 CONFLICT = {
     "foreign": "a server with this name has a different definition and no apply record",
     "modified": "it was changed after dotagents applied it",
@@ -172,6 +174,24 @@ def unique_fields(pairs):
     return result
 
 
+def valid_host_record(record):
+    if not isinstance(record, dict) or not {"config", "servers"} <= set(record) <= {
+            "config", "servers", "excluded", "pending_include"}:
+        return False
+    for key in ("excluded", "pending_include"):
+        if key in record:
+            names = record[key]
+            if not names or not strings(names, ID.fullmatch) or len(set(names)) != len(names):
+                return False
+    servers = record["servers"]
+    pending = set(record.get("pending_include", []))
+    return (isinstance(record["config"], str) and Path(record["config"]).is_absolute()
+            and isinstance(servers, dict) and (servers or "excluded" in record or "pending_include" in record)
+            and pending.isdisjoint(record.get("excluded", []))
+            and (not pending or not pending.issubset(servers))
+            and all(ID.fullmatch(name) and is_definition(server) for name, server in servers.items()))
+
+
 def load_state(path):
     if not regular_file_exists(path, "MCP apply record", follow_symlinks=False):
         return {"version": 1, "hosts": {}}
@@ -179,15 +199,7 @@ def load_state(path):
         state = json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
         version = state["version"]
         valid = type(version) is int and version == 1 and set(state) == {"version", "hosts"} and state["hosts"] and all(
-            host in HOSTS and {"config", "servers"} <= set(record) <= {"config", "servers", "excluded"}
-            and isinstance(record["config"], str) and Path(record["config"]).is_absolute()
-            # A host is recorded for the servers applied to it, for the servers
-            # this machine chose to leave alone, or for both.
-            and (record["servers"] or "excluded" in record)
-            and ("excluded" not in record or (strings(record["excluded"], ID.fullmatch) and record["excluded"]
-                                              and len(set(record["excluded"])) == len(record["excluded"])))
-            and all(ID.fullmatch(name) and is_definition(server) for name, server in record["servers"].items())
-            for host, record in state["hosts"].items())
+            host in HOSTS and valid_host_record(record) for host, record in state["hosts"].items())
     except (ValueError, KeyError, TypeError, AttributeError):
         valid = False
     require(valid, "invalid MCP apply record: " + str(path))
@@ -332,10 +344,12 @@ def main():
         offered = {} if args.action == "remove" else {
             name: definition(entry) for name, entry in declared(registry).items() if host in entry["hosts"]}
         was_excluded = set(record.get("excluded", []))
+        pending = set(record.get("pending_include", []))
         for name in args.exclude:
             require(name in offered, f"cannot exclude {name}: it is not declared for {host}")
         for name in args.include:
-            require(name in was_excluded, f"cannot include {name}: it is not excluded on this machine")
+            require(name in was_excluded or name in pending,
+                    f"cannot include {name}: it is not excluded on this machine")
         # An exclusion is this machine's choice to leave a declared name alone:
         # the server is not applied, adopted or removed here, whatever the host holds.
         guarded = (was_excluded | set(args.exclude)) - set(args.include)
@@ -343,14 +357,17 @@ def main():
         actual = host_servers(config)
         # Older interrupted syncs can list an excluded name as still owned.
         # Including it again must use the ordinary rules for an unowned server.
-        servers = {name: server for name, server in record["servers"].items() if name not in args.include}
+        newly_included = was_excluded.intersection(args.include)
+        servers = {name: server for name, server in record["servers"].items() if name not in newly_included}
         found, clashes = plan(desired, servers, actual, guarded)
         # Removal ends every exclusion together with the record it lives in.
         kept = set() if args.action == "remove" else guarded
         choices = ([("exclude", name) for name in sorted(kept - was_excluded)]
-                   + [("include", name) for name in sorted(was_excluded - kept)])
+                   + [("include", name) for name in sorted(was_excluded - kept)]
+                   + [("cancel", name) for name in sorted(pending - offered.keys() - servers.keys())])
         choice = SimpleNamespace(
             excluded=kept, guarded=guarded, reported=kept & set(offered),
+            including=(pending | newly_included) & desired.keys(),
             # Exclusions that already stood before this run and need no step.
             standing=sorted(name for name in kept & was_excluded
                             if name in offered and name not in record["servers"]))
@@ -385,10 +402,15 @@ def main():
         def save(exclusions):
             # A saved exclusion relinquishes ownership in the same write.
             owned = {name: server for name, server in servers.items() if name not in exclusions}
-            if owned or exclusions:
+            # Keep the whole --include selection retryable across partial adds.
+            # Only verified entries in servers grant ownership for removal.
+            unfinished = not choice.including.issubset(owned)
+            if owned or exclusions or unfinished:
                 state["hosts"][host] = {"config": str(config), "servers": owned}
                 if exclusions:
                     state["hosts"][host]["excluded"] = sorted(exclusions)
+                if unfinished:
+                    state["hosts"][host]["pending_include"] = sorted(choice.including)
             else:
                 state["hosts"].pop(host, None)
             if state["hosts"]:
@@ -419,12 +441,12 @@ def main():
                 # They cannot lose anything, so a CLI that writes to another
                 # config file is caught before any removal.
                 # Removal clears exclusions only after all host operations finish.
-                order = {"exclude": 0, "include": 3 if args.action == "remove" else 0, "add": 1}
+                order = {"exclude": 0, "include": 3 if args.action == "remove" else 0, "add": 1, "cancel": 3}
                 for step, name in sorted(steps, key=lambda item: (order.get(item[0], 2), item[1])):
                     if step == "keep":
                         continue
                     with one_server():
-                        if step in ("exclude", "include"):
+                        if step in ("exclude", "include", "cancel"):
                             save(choice.excluded)
                             print(f"applied: {step} {name}")
                             continue

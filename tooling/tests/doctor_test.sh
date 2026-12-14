@@ -211,6 +211,13 @@ printf '{"mcpServers":{%s}}\n' "$personal" > "$host_config"
 run_doctor 1
 grep -q '^pending: global MCP server (fixture)' "$TEST_ROOT/output" || fail "missing applied MCP server was not diagnosed"
 [[ "$(cat "$host_config")" == "{\"mcpServers\":{$personal}}" ]] || fail "doctor changed the host config"
+echo "scenario: an unfinished inclusion alone still opts into MCP diagnostics"
+jq '.hosts.claude |= (.servers = {} | .pending_include = ["fixture"])' "$TEST_ROOT/mcp-record-before" > "$mcp_record"
+cp "$mcp_record" "$TEST_ROOT/mcp-record-pending"
+run_doctor 1
+grep -q '^pending: global MCP server (fixture)' "$TEST_ROOT/output" || fail "doctor skipped an unfinished inclusion"
+cmp -s "$mcp_record" "$TEST_ROOT/mcp-record-pending" || fail "doctor changed the unfinished inclusion"
+cp "$TEST_ROOT/mcp-record-before" "$mcp_record"
 printf '{"mcpServers":{"fixture":{"command":"fixture-server","env":{"TOKEN":"do-not-print"}},%s}}\n' "$personal" > "$host_config"
 run_doctor 1
 grep -q '^conflict: global MCP server (fixture)' "$TEST_ROOT/output" || fail "changed applied MCP server was not diagnosed"
