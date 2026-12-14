@@ -101,6 +101,8 @@ make install-dry
 make install
 ```
 
+legacy가 연결하던 추적 설정 `agents/adapters/claude/settings.json`은 저장소에 없습니다. 저장소를 갱신한 때부터 제거를 마칠 때까지 `~/.claude/settings.json`은 대상이 없는 링크이므로 갱신 뒤 곧바로 제거를 실행합니다. 제거하면 설치 전 백업이 있을 때는 그 파일이 돌아오고, 없으면 managed 설치가 최소 훅 설정을 만듭니다. 이전 설정의 값을 다시 쓰려면 `git show 6fcef5a:agents/adapters/claude/settings.json`으로 확인해 사용자 설정에 직접 옮깁니다. [ADR 0008](../decisions/0008-managed-only-global-install.md)
+
 legacy 기록은 다시 설치에 쓰이지 않습니다. 그래서 제거기는 사용자가 바꾸거나 지운 대상을 건드리지 않고 그 행을 기록에서 내려놓습니다. 교체 전 백업이 남아 있으면 옮기지 않고 경로를 출력합니다. 이렇게 남은 파일은 이후 managed 설치에서 일반 충돌로 다룹니다. managed 설정 symlink나 공유 부모 symlink도 사용자의 검토 없이 자동 변환하지 않습니다.
 
 managed 제거는 기록된 링크와 그 백업만 처리합니다. 외부 스킬, 공유 디렉터리, 사용자가 바꾼 대상과 설정 seed는 남깁니다. 마지막 링크를 처리하면 제외 기록을 지우고 ledger에 제거 완료 표식(`# dotagents-removal-complete-v1`)과 설치 홈을 기록합니다. 이어서 metadata와 ledger를 순서대로 지웁니다. 이 단계가 중단되면 같은 홈에서 `./tooling/scripts/uninstall.sh --global`을 다시 실행해 남은 기록을 정리합니다. 제외해 둔 경로의 파일은 건드리지 않습니다. 남은 seed의 hook 등록은 자동 삭제하지 않으므로 dotagents hook을 더 이상 쓰지 않으면 사용자 설정에서 직접 제거해야 합니다. 설정 파일을 통째로 지우거나 다른 hook을 변경할 필요는 없습니다.
