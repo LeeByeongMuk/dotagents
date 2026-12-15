@@ -11,7 +11,7 @@
 | `make help` | Make 타깃 목록 |
 | `make deps` | macOS Homebrew로 Git·jq·ripgrep·gh 설치 |
 | `make doctor` | 기본 도구와 전역 설치 상태, 적용한 전역 MCP 서버 진단 |
-| `make install-dry` / `make install` | legacy 전역 설치 미리보기 / 기존 항목 백업·교체 |
+| `make install-dry` / `make install` | 전역 설치 미리보기 / 설정을 보존하는 managed 설치 |
 | `make uninstall` | 기록에 따른 전역 링크 제거와 백업 복원 |
 | `make build` | 공통 규칙과 어댑터를 합쳐 `dist/` 생성 |
 | `make check` | 저장소 전체 검사와 모든 회귀 테스트 |
@@ -20,7 +20,7 @@
 
 추가 명령의 인자와 적용 범위는 각 안내가 소유합니다.
 
-- [legacy·managed 설치와 제거](../docs/install.md): `scripts/install.sh`, `scripts/uninstall.sh`
+- [전역 설치와 제거](../docs/install.md): `scripts/install.sh`, `scripts/uninstall.sh`
 - [프로젝트 점검·초기화](../docs/project-readiness.md): `scripts/project.sh`
 - [외부 스킬 관리](../docs/external-skills.md): `scripts/external-skills.sh`
 - [전역 MCP 서버 관리](../docs/mcp-servers.md): `scripts/mcp-servers.sh`
@@ -46,7 +46,7 @@
 ## 구현의 공통 원본
 
 - `scripts/lib/owned-skills.sh`: 설치기와 진단기가 사용하는 owned 스킬 디렉터리 열거
-- `scripts/lib/install-layout.sh`: 고정 설치 항목과 레이아웃·소유권 판정, managed 제외 기록 읽기
+- `scripts/lib/install-layout.sh`: 고정 설치 항목과 레이아웃·소유권 판정, managed 제외 기록 읽기, 설치와 제거의 동시 쓰기 방지
 - `scripts/check-owned-skills.sh`: owned 원본·발견용 별칭·registry의 일관성 검사
 - `scripts/external_skills.py`: 외부 스킬 명령의 구현. 레지스트리 ID 검사, 변경 잠금, 기록 쓰기는 전역 MCP 서버 명령(`scripts/mcp_servers.py`)도 함께 사용
 

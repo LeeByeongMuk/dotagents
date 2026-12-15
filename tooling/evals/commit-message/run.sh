@@ -7,6 +7,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
+source "$SCRIPT_DIR/../lib/arguments.sh"
+source "$SCRIPT_DIR/../lib/output.sh"
 CASES_FILE="$SCRIPT_DIR/cases.json"
 SCHEMA_FILE="$SCRIPT_DIR/message.schema.json"
 PROMPT_FILE="$SCRIPT_DIR/prompt.md"
@@ -35,13 +37,13 @@ sha256_file() {
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --provider) PROVIDER="$2"; shift ;;
-    --model) MODEL="$2"; shift ;;
-    --effort) EFFORT="$2"; shift ;;
-    --entry) ENTRY_FILE="$2"; shift ;;
-    --case) CASE_ID="$2"; shift ;;
-    --label) LABEL="$2"; shift ;;
-    --output) OUTPUT_FILE="$2"; shift ;;
+    --provider) require_eval_value "$@"; PROVIDER="$2"; shift ;;
+    --model) require_eval_value "$@"; MODEL="$2"; shift ;;
+    --effort) require_eval_value "$@"; EFFORT="$2"; shift ;;
+    --entry) require_eval_value "$@"; ENTRY_FILE="$2"; shift ;;
+    --case) require_eval_value "$@"; CASE_ID="$2"; shift ;;
+    --label) require_eval_value "$@"; LABEL="$2"; shift ;;
+    --output) require_eval_value "$@"; OUTPUT_FILE="$2"; shift ;;
     --list) LIST_ONLY=1 ;;
     -h|--help) usage ;;
     *) fail "unknown option: $1" ;;
@@ -56,9 +58,12 @@ if [[ "$LIST_ONLY" -eq 1 ]]; then jq -r '.[].id' "$CASES_FILE"; exit 0; fi
 
 [[ "$PROVIDER" == "codex" || "$PROVIDER" == "claude" ]] || usage
 [[ -n "$MODEL" && -n "$OUTPUT_FILE" ]] || usage
-[[ "$OUTPUT_FILE" == /* ]] || fail "--output must be an absolute path"
-[[ "$OUTPUT_FILE" != "$REPO_ROOT"/* ]] || fail "write eval output outside the repository"
+validate_eval_effort
+resolve_eval_output
 [[ ! -e "$OUTPUT_FILE" ]] || fail "output already exists: $OUTPUT_FILE"
+
+command -v "$PROVIDER" >/dev/null || fail "$PROVIDER CLI is not installed"
+command -v perl >/dev/null || fail "perl is required for safe output cleanup"
 
 if [[ -z "$ENTRY_FILE" ]]; then
   if [[ "$PROVIDER" == "codex" ]]; then ENTRY_FILE="$REPO_ROOT/dist/codex/AGENTS.md"
@@ -67,7 +72,24 @@ fi
 [[ -f "$ENTRY_FILE" ]] || fail "missing entry point: $ENTRY_FILE"
 
 TEMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/dotagents-commit-eval.XXXXXX")"
-trap 'rm -r "$TEMP_ROOT"' EXIT
+output_claimed=0
+cleanup() {
+  local status=$?
+  if [[ "$status" -ne 0 && "$output_claimed" -eq 1 ]]; then
+    # Release only our empty reservation. The name may have been replaced
+    # while the provider ran, and completed cases must survive a later error.
+    perl -e '
+      my @file = stat(STDOUT);
+      exit 0 unless @file && -f _ && -z _ && $file[3] == 1;
+      my @path = lstat($ARGV[0]);
+      exit 0 unless @path && -f _ && -z _ && $path[3] == 1
+        && $file[0] == $path[0] && $file[1] == $path[1];
+      unlink($ARGV[0]) or die "could not release empty output: $!\n";
+    ' "$OUTPUT_FILE" >&3 || true
+  fi
+  rm -r "$TEMP_ROOT"
+}
+trap cleanup EXIT
 cp "$ENTRY_FILE" "$TEMP_ROOT/entry.md"
 ENTRY_SHA256="$(sha256_file "$TEMP_ROOT/entry.md")"
 
@@ -85,16 +107,23 @@ run_codex() {
     --config 'agents.enabled=false' --config 'apps._default.enabled=false' \
     --config "model_reasoning_effort=\"$EFFORT\"" --config 'web_search="disabled"' \
     --output-schema "$SCHEMA_FILE" --output-last-message "$2" \
-    --json - < "$1" > "$3"
+    --json - < "$1" > "$3" 3>&-
   jq -e . "$2" >/dev/null
 }
 
 run_claude() {
   env -u CLAUDECODE claude --print --model "$MODEL" --effort "$EFFORT" --safe-mode --tools "" \
     --no-session-persistence --output-format json \
-    --json-schema "$(jq -c 'del(."$schema")' "$SCHEMA_FILE")" < "$1" > "$3"
+    --json-schema "$(jq -c 'del(."$schema")' "$SCHEMA_FILE")" < "$1" > "$3" 3>&-
   jq -e '.structured_output // (.result | fromjson)' "$3" > "$2"
 }
+
+# Claim this new output once, before invoking the provider. A concurrent
+# run using the same destination must not mix its cases with ours.
+set -C
+exec 3> "$OUTPUT_FILE"
+output_claimed=1
+set +C
 
 while IFS= read -r case_json; do
   [[ -n "$case_json" ]] || continue
@@ -171,7 +200,7 @@ while IFS= read -r case_json; do
       pass: $pass,
       checks: {checker: $checker_pass, checker_reason: $checker_reason, type: $type_ok, language: $language_ok, breaking: $breaking_ok, revert: $revert_ok, no_trailer: $trailer_clean},
       message: $message, latency_ms: $latency_ms}' \
-    >> "$OUTPUT_FILE"
+    >&3
   printf '%s [%s] %-22s pass=%-5s checker=%-5s type=%-5s language=%-5s breaking=%-5s revert=%-5s no_trailer=%s\n' \
     "$PROVIDER/$MODEL" "$LABEL" "$case_id" "$pass" "$checker_pass" "$type_ok" "$language_ok" "$breaking_ok" "$revert_ok" "$trailer_clean"
 done <<< "$CASES_JSON"

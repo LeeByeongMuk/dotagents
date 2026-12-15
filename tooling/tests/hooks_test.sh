@@ -12,7 +12,7 @@ for f in check.sh pre-tool-use.sh commit-msg; do
   [[ -x "$HOOK_DIR/$f" ]] || fail "hook is missing or not executable: $f"
 done
 grep -Fq 'id = "commit-message-check"' "$REPO_ROOT/agents/registry/hooks.toml" || fail "commit-message hook is not registered"
-for settings in settings.json settings.example.json; do
+for settings in hooks.example.json settings.example.json; do
   jq -e '.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[] | select(.command | endswith("/commit-message/pre-tool-use.sh"))' \
     "$REPO_ROOT/agents/adapters/claude/$settings" >/dev/null || fail "claude $settings does not register the hook"
 done

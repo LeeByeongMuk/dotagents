@@ -19,7 +19,7 @@ Use this workflow when maintaining your own global dotagents installation. The d
 
 ## Apply on an isolated worktree
 
-1. Run [scripts/resolve-source.sh](scripts/resolve-source.sh) from the installed skill directory and use its output as `<repo>`. It verifies the global installation (legacy `.agents` link or managed installation record and live rules link) and checks that its primary checkout is on `main`. Stop if the resolver fails.
+1. Run [scripts/resolve-source.sh](scripts/resolve-source.sh) from the installed skill directory and use its output as `<repo>`. It verifies the global installation using the managed installation record and live rules link and checks that its primary checkout is on `main`. Stop if the resolver fails.
 2. Never edit the primary checkout. Preserve its existing index and working tree and start the promotion from the committed state of `main`.
 3. Create a worktree: `git -C <repo> worktree add <scratch>/promote-<slug> -b promote/<slug> main`.
 4. Edit inside the worktree only. Follow the repository's conventions: Korean human-readable docs, the existing rule and template styles, and no rule text duplicated into adapters.

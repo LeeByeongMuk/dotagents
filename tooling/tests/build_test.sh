@@ -80,17 +80,13 @@ before="$(cat "$REPO_ROOT/dist/claude/CLAUDE.md")"
 "$BUILD" >/dev/null
 [[ "$before" == "$(cat "$REPO_ROOT/dist/claude/CLAUDE.md")" ]] || fail "build is not deterministic"
 
-# The declarations now live in a shared helper. Assert actual install behavior
-# for both layouts, rather than searching install.sh for the former literals.
-for layout in legacy managed; do
-  install_home="$work/home-$layout"
-  mkdir "$install_home"
-  DOTAGENTS_HOME="$install_home" XDG_STATE_HOME="$work/state-$layout" \
-    "$REPO_ROOT/tooling/scripts/install.sh" --global --layout "$layout" >/dev/null
-  for pair in 'claude/CLAUDE.md' 'codex/AGENTS.md' 'gemini/GEMINI.md'; do
-    target="$install_home/.$pair"
-    [[ -L "$target" && "$(readlink "$target")" == "$REPO_ROOT/dist/$pair" ]] || fail "$layout install does not link generated dist/$pair"
-  done
+install_home="$work/home"
+mkdir "$install_home"
+DOTAGENTS_HOME="$install_home" XDG_STATE_HOME="$work/state" \
+  "$REPO_ROOT/tooling/scripts/install.sh" --global >/dev/null
+for pair in 'claude/CLAUDE.md' 'codex/AGENTS.md' 'gemini/GEMINI.md'; do
+  target="$install_home/.$pair"
+  [[ -L "$target" && "$(readlink "$target")" == "$REPO_ROOT/dist/$pair" ]] || fail "install does not link generated dist/$pair"
 done
 
 echo "Host file composition passed."

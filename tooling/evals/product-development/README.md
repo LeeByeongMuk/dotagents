@@ -15,13 +15,13 @@ Codex와 Claude Code에 같은 사례와 같은 결과 스키마를 제공하고
 
 ## 실제 실행
 
-명시적 실행은 설치된 CLI와 해당 계정의 모델 사용량을 소비합니다. 결과 파일은 저장소 밖이나 Git에서 제외된 임시 경로에 두는 것을 권장합니다.
+명시적 실행은 설치된 CLI와 해당 계정의 모델 사용량을 소비합니다. Codex 실행은 사용자 설정을 읽지 않으며 `--effort`를 생략하면 `medium`을 사용합니다. 결과 파일은 저장소 밖에 이미 있는 디렉터리의 절대 경로로 지정합니다. 두 실행기 모두 모델 호출 전에 경로를 검사하고 결과 파일이 심볼릭 링크이면 거부합니다.
 
 ```bash
 tooling/evals/product-development/run.sh \
   --provider codex \
-  --model gpt-5.6-sol \
-  --effort medium \
+  --model gpt-6.3-astra \
+  --effort ultra \
   --output /tmp/product-workflow-codex.jsonl
 
 tooling/evals/product-development/run.sh \
@@ -36,13 +36,15 @@ tooling/evals/product-development/score.sh \
   /tmp/product-workflow-claude.jsonl
 ```
 
-한 사례만 확인하려면 `--case plan-only`처럼 지정하고 `score.sh`에서는 `--require-all`을 생략합니다. `--list`는 모델을 호출하지 않고 사례 ID만 출력합니다.
+한 사례만 확인하려면 `--case plan-only`처럼 지정하고 `score.sh`에서는 `--require-all`을 생략합니다. `--list`는 모델을 호출하지 않고 사례 ID만 출력합니다. `run.sh`의 `--case`와 `behavior.sh`의 `--scenario`를 생략하면 각각 전체를 실행합니다. 빈 값을 지정하면 모델 호출 전에 중단합니다.
 
-기존 출력 파일은 기본적으로 덮어쓰지 않습니다. 같은 경로를 의도적으로 교체할 때만 `--force`를 추가하며, 이 경우에도 모든 모델 실행이 성공하기 전까지 기존 파일을 보존합니다. 출력 디렉터리는 미리 존재해야 하고 저장소 내부 경로와 심볼릭 링크는 거부됩니다. 안전한 배타·원자 게시에는 Perl의 `link(2)`·`rename(2)`를 사용하므로 `jq`와 SHA-256 도구 외에 `perl`이 필요합니다. 결과에는 adapter revision과 공유 harness·사례·스키마·라우팅 프롬프트·두 호스트 참조의 SHA-256 출처가 포함되며, 채점기는 다른 버전의 결과를 섞거나 현재 계약과 다른 결과를 재사용하면 실패합니다. `--require-all`은 정확히 Codex와 Claude의 전체 등록 사례를 요구하며 빈 결과나 한 공급자만 있는 결과는 실패합니다.
+`run.sh`는 기존 출력 파일을 기본적으로 덮어쓰지 않습니다. 같은 경로를 의도적으로 교체할 때만 `--force`를 추가하며, 이 경우에도 모든 모델 실행이 성공하기 전까지 기존 파일을 보존합니다. 안전한 배타·원자 게시에는 Perl의 `link(2)`·`rename(2)`를 사용하므로 `jq`와 SHA-256 도구 외에 `perl`이 필요합니다. 결과에는 adapter revision과 공유 harness·사례·스키마·라우팅 프롬프트·두 호스트 참조의 SHA-256 출처가 포함되며, 채점기는 다른 버전의 결과를 섞거나 현재 계약과 다른 결과를 재사용하면 실패합니다. `--require-all`은 정확히 Codex와 Claude의 전체 등록 사례를 요구하며 빈 결과나 한 공급자만 있는 결과는 실패합니다.
 
 두 호스트 모두 모델 도구를 끈 분류 실행으로 맞춥니다. Claude는 `--tools ""`를 사용하고, Codex는 shell·unified exec·앱·웹 검색·이미지 읽기·subagent를 비활성화합니다. 실행 시작 시 harness·사례·스키마·라우팅 프롬프트·두 호스트 참조를 임시 디렉터리에 복사하고, 모든 사례가 이 고정 스냅샷만 읽습니다. `--harness`와 저장소의 사례 파일은 프롬프트 본문이므로 신뢰하는 로컬 입력만 사용합니다.
 
 ## 모델 행동 eval
+
+`behavior.sh`는 모델 호출 전에 출력 파일을 열고 기존 일반 파일에는 각 표본을 이어 씁니다. `perl`로 열린 파일의 하드 링크 수를 확인해 다른 경로와 파일을 공유하면 중단합니다. 같은 파일을 쓸 때는 `--label`로 실행을 구분합니다. 첫 사례에서 실패하면 새로 만든 파일이 비어 있을 수 있습니다.
 
 `behavior.sh`는 라우팅이 아니라 실행 결정을 잰다. 같은 공통 스킬과 지정한 호스트 참조를 모델에 주고, `behavior/scenarios.json`의 `routine`·`long_run` 두 상황에서 권위 원본 재사용, 실행 전 중단, 서브에이전트, 모델 생성 검토 종류를 `behavior/decision.schema.json` 구조로 받는다. 채점기는 없고, 호스트 참조 변형(`--host-reference`)과 모델 사이의 결과를 `jq`로 비교한다. 호스트 참조나 모델별 지시를 바꿀 때 변경 전후를 같은 모델·effort로 실행해 `docs/evals/product-development-workflow-model-behavior.md`에 기록한다.
 

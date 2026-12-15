@@ -15,12 +15,12 @@ cd dotagents
 
 macOS에서 Homebrew를 쓴다면 여기서 `make deps`로 Git, jq, ripgrep, GitHub CLI를 설치할 수 있습니다.
 
-**처음 설치할 때는 `managed` 방식을 권장합니다.** Claude의 `settings.json`과 Codex의 `hooks.json`이 일반 파일이면 그대로 사용합니다. 파일이 없으면 커밋 메시지 검사에 필요한 훅 설정을 만듭니다.
+전역 설치는 `managed` 방식입니다. Claude의 `settings.json`과 Codex의 `hooks.json`이 일반 파일이면 그대로 사용합니다. 파일이 없으면 커밋 메시지 검사에 필요한 훅 설정을 만듭니다.
 
 먼저 어떤 경로가 바뀌는지 확인하세요.
 
 ```bash
-./tooling/scripts/install.sh --dry-run --global --layout managed
+make install-dry
 ```
 
 이미 쓰던 전역 지침이나 이름이 같은 스킬이 있으면 충돌로 표시됩니다. [유지할지 교체할지](docs/install.md#기존-전역-설정이-있을-때) 고른 뒤 진행하세요.
@@ -28,13 +28,13 @@ macOS에서 Homebrew를 쓴다면 여기서 `make deps`로 Git, jq, ripgrep, Git
 출력을 확인한 뒤 설치하고 연결 상태를 점검하세요.
 
 ```bash
-./tooling/scripts/install.sh --global --layout managed
+make install
 make doctor
 ```
 
 `make doctor`가 빠진 훅을 알려주면 안내된 예제를 참고해 기존 설정에 추가하세요. Codex에서는 `/hooks`를 열어 훅을 검토하고 신뢰해야 실행됩니다. 설치를 마치면 평소처럼 작업할 프로젝트에서 에이전트를 시작하세요.
 
-> **`make install`은 `legacy` 방식입니다.** 충돌하는 항목을 백업한 뒤 Claude 설정 전체를 저장소 파일에 연결합니다. 권한 확인을 생략하는 모드도 함께 적용됩니다. [설치 방식 비교와 복원 방법](docs/install.md)
+기존 legacy 설치를 사용한다면 기록된 백업을 복원한 뒤 전환하세요. [이행과 제거](docs/designs/install-layouts.md#이행과-제거)
 
 ## 사용 안내
 

@@ -24,11 +24,11 @@ check: ## 저장소 전체 검사
 test: ## 모든 회귀 테스트
 	@for t in tooling/tests/*_test.sh; do echo "== $$t"; "$$t" >/dev/null || exit 1; done; echo "all tests passed"
 
-install-dry: ## legacy 전역 설치 미리보기 (백업·교체할 경로 확인)
-	./tooling/scripts/install.sh --dry-run --global --force
+install-dry: ## 전역 설치 미리보기 (대상과 충돌 확인)
+	./tooling/scripts/install.sh --dry-run --global
 
-install: ## legacy 전역 설치 (충돌 항목 백업·교체, Claude 권한 확인 생략 모드 적용)
-	./tooling/scripts/install.sh --global --force
+install: ## 전역 설치 (기존 호스트 설정 보존)
+	./tooling/scripts/install.sh --global
 
 uninstall: ## 전역 제거
 	./tooling/scripts/uninstall.sh --global
