@@ -16,6 +16,7 @@ import shutil
 import signal
 import subprocess
 import tomllib
+from types import SimpleNamespace
 
 # The registry helpers live beside this file. Importing them must not leave
 # bytecode in a checkout that live installs link to.
@@ -36,12 +37,21 @@ PENDING = {
     "remove": "no longer declared but still applied",
     "forget": "no longer declared and already absent; only the apply record changes",
     "release": "no longer declared and changed since it was applied; kept on the host and no longer managed",
+    "exclude": "kept out of this machine's sync by choice; only the apply record changes",
+    "include": "no longer excluded on this machine; only the apply record changes",
 }
 REMOVAL = {
     "remove": "recorded and unchanged since",
     "forget": "already absent; only the apply record changes",
     "release": "changed since it was recorded; kept on the host and no longer managed",
+    "include": "the exclusion ends with the apply record; the host is not changed",
 }
+# An excluded server is let go of rather than removed, whatever state it is in.
+EXCLUDED = {
+    "release": "excluded on this machine; kept on the host and no longer managed",
+    "forget": "excluded on this machine and already absent; only the apply record changes",
+}
+RECORD_ONLY = ("record", "forget", "release", "exclude", "include")
 CONFLICT = {
     "foreign": "a server with this name has a different definition and no apply record",
     "modified": "it was changed after dotagents applied it",
@@ -149,9 +159,14 @@ def load_state(path):
     try:
         state = json.loads(path.read_bytes())
         valid = state["version"] == 1 and set(state) == {"version", "hosts"} and all(
-            host in HOSTS and set(record) == {"config", "servers"} and isinstance(record["config"], str)
-            and record["servers"] and all(ID.fullmatch(name) and is_definition(server)
-                                          for name, server in record["servers"].items())
+            host in HOSTS and {"config", "servers"} <= set(record) <= {"config", "servers", "excluded"}
+            and isinstance(record["config"], str)
+            # A host is recorded for the servers applied to it, for the servers
+            # this machine chose to leave alone, or for both.
+            and (record["servers"] or "excluded" in record)
+            and ("excluded" not in record or (strings(record["excluded"], ID.fullmatch) and record["excluded"]
+                                              and len(set(record["excluded"])) == len(record["excluded"])))
+            and all(ID.fullmatch(name) and is_definition(server) for name, server in record["servers"].items())
             for host, record in state["hosts"].items())
     except (ValueError, KeyError, TypeError, AttributeError):
         valid = False
@@ -182,8 +197,11 @@ def host_servers(config):
     return servers
 
 
-def plan(desired, recorded, actual):
-    """Compare declaration, apply record and host config. Only recorded servers are ours."""
+def plan(desired, recorded, actual, excluded=frozenset()):
+    """Compare declaration, apply record and host config. Only recorded servers are ours.
+
+    `desired` already leaves out the excluded names; they are passed so that a
+    recorded server this machine now excludes is let go of, never removed."""
     steps, conflicts = [], []
     for name in sorted(set(desired) | set(recorded)):
         want, ours, present = desired.get(name), recorded.get(name), name in actual
@@ -191,7 +209,8 @@ def plan(desired, recorded, actual):
         if want is None:
             # No longer declared: take back what is still ours and let go of
             # what the user changed, so a retired server never blocks a sync.
-            steps.append(("forget" if not present else "remove" if seen == ours else "release", name))
+            steps.append(("forget" if not present else
+                          "remove" if seen == ours and name not in excluded else "release", name))
         elif not present:
             steps.append(("add", name))
         elif seen == want:
@@ -204,8 +223,9 @@ def plan(desired, recorded, actual):
 
 
 def blocked(conflicts):
-    return ("sync is blocked by " + ", ".join(name for name, _ in conflicts) + "; remove the server from the host "
-            "or make the declaration match it, then rerun; nothing was changed")
+    return ("sync is blocked by " + ", ".join(name for name, _ in conflicts) + "; nothing was changed. For each one, "
+            "keep this machine's server by rerunning with --exclude NAME, or take the declared one by removing "
+            "yours first (claude mcp remove -s user NAME)")
 
 
 def host_cli(home, config, verb, name, *extra):
@@ -232,11 +252,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("list", "status", "sync", "remove"))
     parser.add_argument("--host", choices=HOSTS)
+    parser.add_argument("--exclude", action="append", default=[], metavar="ID",
+                        help="with sync: keep this declared server out of this machine's sync")
+    parser.add_argument("--include", action="append", default=[], metavar="ID",
+                        help="with sync: stop excluding this server")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true")
     mode.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     require(not args.apply or args.action in ("sync", "remove"), "--apply requires sync or remove")
+    require(args.action == "sync" or not (args.exclude or args.include), "--exclude and --include require sync")
+    require(all(ID.fullmatch(name) for name in args.exclude + args.include), "--exclude and --include take a server ID")
+    require(not set(args.exclude) & set(args.include), "a server cannot be excluded and included in the same run")
     own_registry = ROOT / "agents/registry/mcp.toml"
     registry = Path(os.environ.get("DOTAGENTS_MCP_FILE") or own_registry)
     if args.action == "list":
@@ -273,16 +300,48 @@ def main():
                 f"the apply record belongs to {record['config']}, but this environment selects {config}; "
                 "rerun with the same CLAUDE_CONFIG_DIR")
         # Removal owns the applied state and does not need a readable declaration.
-        desired = {} if args.action == "remove" else {
+        offered = {} if args.action == "remove" else {
             name: definition(entry) for name, entry in declared(registry).items() if host in entry["hosts"]}
+        was_excluded = set(record.get("excluded", []))
+        for name in args.exclude:
+            require(name in offered, f"cannot exclude {name}: it is not declared for {host}")
+        for name in args.include:
+            require(name in was_excluded, f"cannot include {name}: it is not excluded on this machine")
+        # An exclusion is this machine's choice to leave a declared name alone:
+        # the server is not applied, adopted or removed here, whatever the host holds.
+        guarded = (was_excluded | set(args.exclude)) - set(args.include)
+        desired = {name: server for name, server in offered.items() if name not in guarded}
         actual = host_servers(config)
-        return current, record["servers"], desired, actual, *plan(desired, record["servers"], actual)
+        # Older interrupted syncs can list an excluded name as still owned.
+        # Including it again must use the ordinary rules for an unowned server.
+        servers = {name: server for name, server in record["servers"].items() if name not in args.include}
+        found, clashes = plan(desired, servers, actual, guarded)
+        # Removal ends every exclusion together with the record it lives in.
+        kept = set() if args.action == "remove" else guarded
+        choices = ([("exclude", name) for name in sorted(kept - was_excluded)]
+                   + [("include", name) for name in sorted(was_excluded - kept)])
+        choice = SimpleNamespace(
+            excluded=kept, guarded=guarded, reported=kept & set(offered),
+            # Exclusions that already stood before this run and need no step.
+            standing=sorted(name for name in kept & was_excluded
+                            if name in offered and name not in record["servers"]))
+        steps = found + choices if args.action == "remove" else choices + found
+        return current, servers, desired, actual, steps, clashes, choice
 
-    state, servers, desired, actual, steps, conflicts = survey()
+    state, servers, desired, actual, steps, conflicts, choice = survey()
     changes = [step for step in steps if step[0] != "keep"]
+    reasons = REMOVAL if args.action == "remove" else PENDING
+
+    def why(step, name):
+        return EXCLUDED[step] if step in EXCLUDED and name in choice.guarded else reasons[step]
+
+    def left_alone(name):
+        return ("this machine keeps its own server under this name" if name in actual
+                else "the declared server is not applied on this machine")
 
     def notes():
-        unmanaged = sorted(set(actual) - set(desired) - set(servers))
+        # An excluded name is reported on its own line, not as an unmanaged server.
+        unmanaged = sorted(set(actual) - set(desired) - set(servers) - choice.reported)
         if unmanaged:
             print("note: unmanaged user-scope MCP servers are left untouched: "
                   + ", ".join(name if PRINTABLE_NAME.fullmatch(name) else "<unprintable name>" for name in unmanaged))
@@ -291,13 +350,17 @@ def main():
                 print(f"note: another Claude config exists at {other}; sessions that select it read their own MCP servers")
 
     def apply_changes():
-        nonlocal state, servers, desired, actual, steps, conflicts
+        nonlocal state, servers, desired, actual, steps, conflicts, choice
         lock = state_path.parent / ".mcp-servers.lock"
         state_path.parent.mkdir(parents=True, exist_ok=True)
 
-        def save():
-            if servers:
-                state["hosts"][host] = {"config": str(config), "servers": servers}
+        def save(exclusions):
+            # A saved exclusion relinquishes ownership in the same write.
+            owned = {name: server for name, server in servers.items() if name not in exclusions}
+            if owned or exclusions:
+                state["hosts"][host] = {"config": str(config), "servers": owned}
+                if exclusions:
+                    state["hosts"][host]["excluded"] = sorted(exclusions)
             else:
                 state["hosts"].pop(host, None)
             if state["hosts"]:
@@ -309,7 +372,7 @@ def main():
             # The host config is not locked: a session or the user may have
             # changed this server since the plan was made.
             again, _ = plan({name: desired[name]} if name in desired else {},
-                            {name: servers[name]} if name in servers else {}, host_servers(config))
+                            {name: servers[name]} if name in servers else {}, host_servers(config), choice.guarded)
             require(again == [(step, name)], f"{name} changed on the host while this run was in progress; "
                     "it was left as it is, rerun to review it")
 
@@ -317,14 +380,22 @@ def main():
         try:
             with mutation_lock(lock):
                 # The preview ran without the lock; act only on what is true now.
-                state, servers, desired, actual, steps, conflicts = survey()
+                state, servers, desired, actual, steps, conflicts, choice = survey()
                 require(not conflicts, blocked(conflicts))
-                # Additions go first. They cannot lose anything, so a CLI that
-                # writes to another config file is caught before any removal.
-                for step, name in sorted(steps, key=lambda item: (item[0] != "add", item[1])):
+                # This machine's exclusions are recorded before any host command,
+                # so a later failure does not lose the choice. Additions go next.
+                # They cannot lose anything, so a CLI that writes to another
+                # config file is caught before any removal.
+                # Removal clears exclusions only after all host operations finish.
+                order = {"exclude": 0, "include": 3 if args.action == "remove" else 0, "add": 1}
+                for step, name in sorted(steps, key=lambda item: (order.get(item[0], 2), item[1])):
                     if step == "keep":
                         continue
                     with one_server():
+                        if step in ("exclude", "include"):
+                            save(choice.excluded)
+                            print(f"applied: {step} {name}")
+                            continue
                         expect(step, name)
                         # The record is saved after every server, so a failure
                         # leaves the finished ones recorded. A replaced server
@@ -345,7 +416,7 @@ def main():
                             del servers[name]
                         else:
                             servers[name] = desired[name]
-                        save()
+                        save(choice.guarded)
                         print(f"applied: {step} {name}")
         except FileExistsError as error:
             if str(error.filename) != str(lock):
@@ -357,21 +428,25 @@ def main():
             if step == "keep":
                 print(f"ok: global MCP server ({name})")
             else:
-                print(f"pending: global MCP server ({name}): {PENDING[step]}; preview with {preview}", file=sys.stderr)
+                print(f"pending: global MCP server ({name}): {why(step, name)}; preview with {preview}", file=sys.stderr)
+        for name in choice.standing:
+            print(f"excluded: global MCP server ({name}): {left_alone(name)}")
         for name, kind in conflicts:
             print(f"conflict: global MCP server ({name}): {CONFLICT[kind]}; review it before changing it", file=sys.stderr)
         notes()
         return 1 if changes or conflicts else 0
 
     print(f"config: {config}")
-    reasons = PENDING if args.action == "sync" else REMOVAL
     for step, name in steps:
-        print(f"ok: {name} (in sync)" if step == "keep" else f"plan: {step} {name} ({reasons[step]})")
+        print(f"ok: {name} (in sync)" if step == "keep" else f"plan: {step} {name} ({why(step, name)})")
+    for name in choice.standing:
+        print(f"excluded: {name} ({left_alone(name)})")
     for name, kind in conflicts:
         print(f"conflict: {name} ({CONFLICT[kind]}); preserved", file=sys.stderr)
     notes()
-    # A sync applies the whole declaration or nothing. Only a declared name can
-    # conflict; a removal lets go of changed servers instead of stopping.
+    # A sync applies the whole declaration, less this machine's exclusions, or
+    # nothing. Only a declared name that is not excluded can conflict; a removal
+    # lets go of changed servers instead of stopping.
     require(not conflicts, blocked(conflicts))
     if not changes:
         print("nothing to change")
@@ -379,7 +454,7 @@ def main():
         print("preview only: no host command or record changes; rerun with --apply")
     else:
         binary = os.environ.get("CLAUDE_BIN") or "claude"
-        require(all(step in ("record", "forget", "release") for step, _ in changes) or shutil.which(binary),
+        require(all(step in RECORD_ONLY for step, _ in changes) or shutil.which(binary),
                 "Claude Code CLI was not found: " + binary)
         apply_changes()
     return 0

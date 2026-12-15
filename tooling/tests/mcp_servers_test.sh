@@ -127,6 +127,9 @@ with tempfile.TemporaryDirectory(prefix='dotagents-mcp-test-') as directory:
     def recorded(box):
         return json.loads(box.state.read_text())['hosts']['claude']['servers'] if box.state.exists() else None
 
+    def excluded(box):
+        return json.loads(box.state.read_text())['hosts']['claude'].get('excluded', []) if box.state.exists() else None
+
     def snapshot(box):
         return {str(path.relative_to(box.base)): path.read_bytes() if path.is_file() else None
                 for path in sorted(box.base.rglob('*'))}
@@ -332,6 +335,145 @@ with tempfile.TemporaryDirectory(prefix='dotagents-mcp-test-') as directory:
         assert merged.index('config: ') < merged.index('conflict: alpha') < merged.index('error: '), (label, merged)
         assert before == snapshot(occupied) and not calls(occupied), label
 
+    print('scenario: an excluded server is left to this machine and the choice is remembered')
+    registry(server('alpha'), server('beta'), server('gamma'))
+    mine = {'command': 'my-alpha', 'args': ['--mine'], 'env': {'TOKEN': 'do-not-print'}}
+    choosy = machine('choosy', {'alpha': mine, 'beta': entry('beta'), 'other': {'command': 'other-server'}})
+    before = snapshot(choosy)
+    output = run(choosy, 'sync', '--host', 'claude', ok=False)
+    assert 'sync is blocked by alpha' in output and '--exclude NAME' in output and 'claude mcp remove -s user NAME' in output
+    assert output.index('plan: record beta') < output.index('conflict: alpha') < output.index('error: sync is blocked')
+    # alpha keeps its own definition, the identical beta is not adopted and gamma is added.
+    output = run(choosy, 'sync', '--host', 'claude', '--exclude', 'alpha', '--exclude', 'beta')
+    assert "plan: exclude alpha (kept out of this machine's sync by choice; only the apply record changes)" in output
+    assert 'plan: exclude beta' in output and 'plan: add gamma' in output and 'preview only' in output
+    assert 'conflict' not in output and 'record beta' not in output and 'do-not-print' not in output
+    assert 'left untouched: other\n' in output
+    assert before == snapshot(choosy) and not calls(choosy)
+    output = run(choosy, 'sync', '--host', 'claude', '--exclude', 'alpha', '--exclude', 'beta', '--apply')
+    assert all(line in output for line in ('applied: exclude alpha', 'applied: exclude beta', 'applied: add gamma'))
+    assert calls(choosy) == [add('gamma')]
+    assert applied(choosy)['alpha'] == mine and applied(choosy)['beta'] == entry('beta')
+    assert set(recorded(choosy)) == {'gamma'} and excluded(choosy) == ['alpha', 'beta']
+    # Later runs and the diagnosis follow the recorded choice without the option.
+    before = snapshot(choosy)
+    output = run(choosy, 'sync', '--host', 'claude', '--apply')
+    assert 'excluded: alpha (this machine keeps its own server under this name)' in output and 'nothing to change' in output
+    assert run(choosy, 'sync', '--host', 'claude', '--exclude', 'alpha', '--apply').endswith('nothing to change\n')
+    output = run(choosy, 'status', '--host', 'claude')
+    assert 'ok: global MCP server (gamma)' in output and 'left untouched: other\n' in output
+    assert 'excluded: global MCP server (alpha): this machine keeps its own server under this name' in output
+    assert 'excluded: global MCP server (beta)' in output and 'do-not-print' not in output
+    assert before == snapshot(choosy) and len(calls(choosy)) == 1
+
+    print('scenario: including a server again brings back the ordinary rules')
+    output = run(choosy, 'sync', '--host', 'claude', '--include', 'alpha', '--apply', ok=False)
+    assert 'plan: include alpha' in output and 'sync is blocked by alpha' in output and 'applied:' not in output
+    assert before == snapshot(choosy)
+    output = run(choosy, 'sync', '--host', 'claude', '--include', 'beta', '--apply')
+    assert 'applied: include beta' in output and 'applied: record beta' in output
+    assert set(recorded(choosy)) == {'beta', 'gamma'} and excluded(choosy) == ['alpha'] and len(calls(choosy)) == 1
+
+    print('scenario: excluding a server dotagents applied lets go of it without a host command')
+    output = run(choosy, 'sync', '--host', 'claude', '--exclude', 'gamma')
+    assert 'plan: exclude gamma' in output
+    assert 'plan: release gamma (excluded on this machine; kept on the host and no longer managed)' in output
+    output = run(choosy, 'sync', '--host', 'claude', '--exclude', 'gamma', '--apply')
+    assert 'applied: exclude gamma' in output and 'applied: release gamma' in output
+    assert applied(choosy)['gamma'] == entry('gamma') and set(recorded(choosy)) == {'beta'}
+    assert excluded(choosy) == ['alpha', 'gamma'] and len(calls(choosy)) == 1
+    edited = json.loads(choosy.config.read_text())
+    del edited['mcpServers']['alpha'], edited['mcpServers']['beta']
+    choosy.config.write_text(json.dumps(edited))
+    output = run(choosy, 'sync', '--host', 'claude', '--exclude', 'beta')
+    assert 'plan: forget beta (excluded on this machine and already absent; only the apply record changes)' in output
+    assert 'excluded: alpha (the declared server is not applied on this machine)' in output
+    run(choosy, 'sync', '--host', 'claude', '--exclude', 'beta', '--apply')
+    assert recorded(choosy) == {} and excluded(choosy) == ['alpha', 'beta', 'gamma'] and len(calls(choosy)) == 1
+    assert set(applied(choosy)) == {'gamma', 'other'}
+
+    print('scenario: an exclusion that cannot be meant is rejected before any change')
+    before = snapshot(choosy)
+    refused = {
+        ('sync', '--host', 'claude', '--exclude', 'undeclared'): 'cannot exclude undeclared: it is not declared for claude',
+        ('sync', '--host', 'claude', '--include', 'undeclared'): 'cannot include undeclared: it is not excluded on this machine',
+        ('sync', '--host', 'claude', '--include', 'delta'): 'cannot include delta: it is not excluded on this machine',
+        ('sync', '--host', 'claude', '--exclude', 'alpha', '--include', 'alpha'): 'cannot be excluded and included in the same run',
+        ('sync', '--host', 'claude', '--exclude', 'Not_An_ID'): '--exclude and --include take a server ID',
+        ('status', '--host', 'claude', '--exclude', 'alpha'): '--exclude and --include require sync',
+        ('remove', '--host', 'claude', '--include', 'alpha'): '--exclude and --include require sync',
+        ('list', '--exclude', 'alpha'): '--exclude and --include require sync',
+    }
+    registry(server('alpha'), server('beta'), server('gamma'), server('delta'))
+    for arguments, message in refused.items():
+        assert message in run(choosy, *arguments, ok=False), arguments
+        if arguments[0] == 'sync':
+            assert message in run(choosy, *arguments, '--apply', ok=False), arguments
+    registry(server('alpha'), server('beta'), server('gamma'))
+    assert before == snapshot(choosy) and len(calls(choosy)) == 1
+
+    print('scenario: removal ends the exclusions with the record and a retired name stays excluded')
+    registry(server('beta'), server('gamma'))  # alpha is no longer declared; its exclusion is kept but not shown
+    output = run(choosy, 'status', '--host', 'claude')
+    assert 'excluded: global MCP server (beta)' in output and 'alpha' not in output
+    output = run(choosy, 'sync', '--host', 'claude', '--include', 'gamma', '--apply')
+    assert 'applied: include gamma' in output and 'applied: record gamma' in output
+    assert excluded(choosy) == ['alpha', 'beta'] and set(recorded(choosy)) == {'gamma'}
+    registry_file.unlink()
+    output = run(choosy, 'remove', '--host', 'claude')
+    assert 'plan: include alpha (the exclusion ends with the apply record; the host is not changed)' in output
+    assert 'plan: include beta' in output and 'plan: remove gamma' in output and 'preview only' in output
+    run(choosy, 'remove', '--host', 'claude', '--apply')
+    assert calls(choosy)[1:] == [remove('gamma')] and set(applied(choosy)) == {'other'}
+    assert not choosy.state.exists() and not choosy.lock.exists()
+
+    print('scenario: exclusions alone are a recorded choice and survive a host failure')
+    registry(server('alpha'))
+    only = machine('only', {'alpha': mine})
+    output = run(only, 'sync', '--host', 'claude', '--exclude', 'alpha', '--apply', CLAUDE_BIN=str(root / 'missing-claude'))
+    assert 'applied: exclude alpha' in output and recorded(only) == {} and excluded(only) == ['alpha'] and not calls(only)
+    assert 'excluded: global MCP server (alpha)' in run(only, 'status', '--host', 'claude')
+    assert 'plan: include alpha' in run(only, 'remove', '--host', 'claude')
+    run(only, 'remove', '--host', 'claude', '--apply')
+    assert not only.state.exists() and applied(only) == {'alpha': mine} and not calls(only)
+    registry(server('alpha'), server('beta'))
+    firm = machine('firm', {'alpha': mine})
+    output = run(firm, 'sync', '--host', 'claude', '--exclude', 'alpha', '--apply', ok=False, STUB_FAIL_AT='1')
+    assert 'applied: exclude alpha' in output and 'host command failed' in output
+    assert excluded(firm) == ['alpha'] and recorded(firm) == {} and applied(firm) == {'alpha': mine}
+    assert 'applied: add beta' in run(firm, 'sync', '--host', 'claude', '--apply')
+    assert set(recorded(firm)) == {'beta'} and excluded(firm) == ['alpha'] and applied(firm)['alpha'] == mine
+    # A record that names a server as both applied and excluded lets go of it.
+    torn = machine('torn', {'alpha': entry('alpha')})
+    torn.state.parent.mkdir(parents=True)
+    torn.state.write_text(json.dumps({'version': 1, 'hosts': {'claude': {
+        'config': str(torn.config), 'excluded': ['alpha'],
+        'servers': {'alpha': {'command': 'alpha-server', 'args': ['serve'], 'env': []}}}}}))
+    registry(server('alpha', args=['serve', '--new']), server('beta'))
+    before = snapshot(torn)
+    assert 'sync is blocked by alpha' in run(torn, 'sync', '--host', 'claude', '--include', 'alpha', '--apply', ok=False)
+    assert before == snapshot(torn)
+    registry(server('alpha'), server('beta'))
+    assert 'pending: global MCP server (alpha): excluded on this machine; kept on the host' in run(torn, 'status', '--host', 'claude', ok=False)
+    assert 'plan: release alpha (excluded on this machine' in run(torn, 'remove', '--host', 'claude')
+    run(torn, 'sync', '--host', 'claude', '--apply')
+    assert set(recorded(torn)) == {'beta'} and excluded(torn) == ['alpha'] and applied(torn)['alpha'] == entry('alpha')
+    assert calls(torn) == [add('beta')]
+
+    print('scenario: failed sync and removal both preserve a released server across retries')
+    registry(server('alpha'), server('beta'))
+    retry = machine('retry')
+    run(retry, 'sync', '--host', 'claude', '--apply')
+    registry(server('alpha'), server('beta'), server('gamma'))
+    run(retry, 'sync', '--host', 'claude', '--exclude', 'beta', '--apply', ok=False, STUB_FAIL_AT='3')
+    assert set(recorded(retry)) == {'alpha'} and excluded(retry) == ['beta']
+    run(retry, 'remove', '--host', 'claude', '--apply', ok=False, STUB_FAIL_AT='4')
+    assert set(recorded(retry)) == {'alpha'} and excluded(retry) == ['beta']
+    assert 'excluded: beta' in run(retry, 'sync', '--host', 'claude')
+    run(retry, 'remove', '--host', 'claude', '--apply')
+    assert not retry.state.exists() and applied(retry) == {'beta': entry('beta')}
+    assert calls(retry) == [add('alpha'), add('beta'), add('gamma'), remove('alpha'), remove('alpha')]
+
     print('scenario: environment variables are declared by name and applied as references')
     registry(server('alpha', env=['ALPHA_TOKEN', 'ALPHA_HOME']))
     keyed = machine('keyed')
@@ -533,7 +675,14 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     assert 'host config is not valid JSON' in run(absent, 'sync', '--host', 'claude', '--apply', ok=False)
     absent.config.unlink()
     for damaged in ('not json', '{"version": 2, "hosts": {}}', '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {"alpha": {"command": "x"}}}}}',
-                    '{"version": 1, "hosts": {"codex": {"config": "x", "servers": {}}}}'):
+                    '{"version": 1, "hosts": {"codex": {"config": "x", "servers": {}}}}',
+                    '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {}}}}',
+                    '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {}, "excluded": []}}}',
+                    '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {}, "excluded": "alpha"}}}',
+                    '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {}, "excluded": ["alpha", "alpha"]}}}',
+                    '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {}, "excluded": ["Not_An_ID"]}}}',
+                    '{"version": 1, "hosts": {"claude": {"config": "x", "servers": [], "excluded": ["alpha"]}}}',
+                    '{"version": 1, "hosts": {"claude": {"config": "x", "servers": {}, "excluded": ["alpha"], "kept": []}}}'):
         absent.state.write_text(damaged)
         for arguments in (['status', '--host', 'claude'], ['sync', '--host', 'claude', '--apply'], ['remove', '--host', 'claude', '--apply']):
             assert 'invalid MCP apply record' in run(absent, *arguments, ok=False)

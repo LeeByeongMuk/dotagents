@@ -11,9 +11,11 @@ FORCE=0
 MODE="global"
 LAYOUT="legacy"
 PROJECT_DIR=""
+EXCLUDE=()
+INCLUDE=()
 
 usage() {
-  echo "Usage: $0 [--dry-run] [--force] [--global [--layout legacy|managed] | --project PATH]"
+  echo "Usage: $0 [--dry-run] [--force] [--global [--layout legacy|managed] [--exclude PATH]... [--include PATH]... | --project PATH]"
 }
 
 fail() {
@@ -37,6 +39,11 @@ while [[ $# -gt 0 ]]; do
       PROJECT_DIR="$2"
       shift
       ;;
+    --exclude|--include)
+      [[ $# -ge 2 && -n "$2" ]] || fail "$1 requires a target path"
+      if [[ "$1" == --exclude ]]; then EXCLUDE+=("$2"); else INCLUDE+=("$2"); fi
+      shift
+      ;;
     -h|--help) usage; exit 0 ;;
     *) fail "unknown option: $1" ;;
   esac
@@ -45,6 +52,9 @@ done
 
 [[ "$LAYOUT" == legacy || "$LAYOUT" == managed ]] || fail "unknown layout: $LAYOUT"
 [[ "$MODE" == global || "$LAYOUT" == legacy ]] || fail "managed layout is global only"
+if [[ ${#EXCLUDE[@]} -gt 0 || ${#INCLUDE[@]} -gt 0 ]]; then
+  [[ "$MODE" == global && "$LAYOUT" == managed ]] || fail "--exclude and --include need --global --layout managed"
+fi
 
 # Resolve and validate the complete desired set before target/manifest mutation.
 owned_skills="$(owned_skill_names "$REPO_ROOT/agents")" || exit 1
@@ -66,7 +76,7 @@ for path in "$target_root" "$REPO_ROOT"; do
   [[ "$path" != *$'\t'* && "$path" != *$'\n'* && "$path" != *'|'* ]] || fail "installation paths cannot contain tabs, newlines or pipes"
 done
 metadata="${manifest}.meta.tsv"
-read_install_layout "$manifest" "$target_root" || fail "invalid installation metadata; restore it before continuing"
+read_install_layout "$manifest" "$target_root" "$MODE" || fail "invalid installation metadata; restore it before continuing"
 if [[ "$MODE" == global ]]; then
   if [[ "$recorded_layout" != "$LAYOUT" && -f "$manifest" ]]; then
     fail "layout changes require explicit uninstall, then reinstall with --layout $LAYOUT"
@@ -82,6 +92,7 @@ if [[ "$LAYOUT" == legacy ]]; then
 fi
 entries=()
 seeds=()
+excludable=()
 fixed="$(fixed_install_entries "$MODE" "$LAYOUT" "$REPO_ROOT/agents")"
 while IFS='|' read -r relative source kind label; do
   case "$kind:$relative" in
@@ -92,14 +103,82 @@ while IFS='|' read -r relative source kind label; do
     seeds+=("$target_root/$relative|$source")
   else
     entries+=("$target_root/$relative|$source")
+    [[ "$kind" != host ]] || excludable+=("$target_root/$relative")
   fi
 done <<< "$fixed"
 while IFS= read -r skill; do
   entries+=("$target_root/.claude/skills/$skill|$REPO_ROOT/agents/skills/owned/$skill")
+  excludable+=("$target_root/.claude/skills/$skill")
   if [[ "$LAYOUT" == managed ]]; then
     entries+=("$target_root/.agents/skills/$skill|$REPO_ROOT/agents/skills/owned/$skill")
+    excludable+=("$target_root/.agents/skills/$skill")
   fi
 done <<< "$owned_skills"
+
+# Exclusions are this machine's choice to keep a host entry point or an owned
+# skill link out of a managed install. Whatever exists at an excluded target
+# stays the user's. Shared rules, hooks and templates cannot be excluded: the
+# hook registration and the skills depend on them.
+listed() {
+  local wanted="$1" item
+  shift
+  for item in "$@"; do
+    [[ "$item" != "$wanted" ]] || return 0
+  done
+  return 1
+}
+
+exclusion_target() {
+  local path="${1#./}"
+  path="${path%/}"
+  [[ "$path" == /* ]] || path="$target_root/$path"
+  printf '%s\n' "$path"
+}
+
+excluded=()
+excluded_record="${manifest}.excluded.tsv"
+if [[ "$MODE" == global && "$LAYOUT" == managed ]]; then
+  recorded_exclusions="$(read_install_exclusions "$manifest" "$target_root")" || fail "invalid exclusion record; restore or remove it before continuing"
+  while IFS= read -r target; do
+    # A recorded target this version no longer installs has nothing to exclude.
+    if [[ -n "$target" ]] && listed "$target" "${excludable[@]}"; then
+      excluded+=("$target")
+    fi
+  done <<< "$recorded_exclusions"
+  if [[ ${#EXCLUDE[@]} -gt 0 ]]; then
+    for path in "${EXCLUDE[@]}"; do
+      target="$(exclusion_target "$path")"
+      listed "$target" "${excludable[@]}" || fail "cannot exclude $path: only host entry points and owned skill links can be excluded; a dry run lists them under Targets"
+      if [[ ${#INCLUDE[@]} -gt 0 ]]; then
+        for other in "${INCLUDE[@]}"; do
+          [[ "$(exclusion_target "$other")" != "$target" ]] || fail "cannot exclude and include the same target: $path"
+        done
+      fi
+      if [[ ${#excluded[@]} -eq 0 ]] || ! listed "$target" "${excluded[@]}"; then
+        excluded+=("$target")
+      fi
+    done
+  fi
+  if [[ ${#INCLUDE[@]} -gt 0 ]]; then
+    for path in "${INCLUDE[@]}"; do
+      target="$(exclusion_target "$path")"
+      [[ ${#excluded[@]} -gt 0 ]] && listed "$target" "${excluded[@]}" || fail "cannot include $path: it is not excluded"
+      still_excluded=()
+      for item in "${excluded[@]}"; do
+        [[ "$item" == "$target" ]] || still_excluded+=("$item")
+      done
+      excluded=()
+      [[ ${#still_excluded[@]} -eq 0 ]] || excluded=("${still_excluded[@]}")
+    done
+  fi
+  if [[ ${#excluded[@]} -gt 0 ]]; then
+    installed_entries=()
+    for entry in "${entries[@]}"; do
+      listed "${entry%%|*}" "${excluded[@]}" || installed_entries+=("$entry")
+    done
+    entries=("${installed_entries[@]}")
+  fi
+fi
 
 # A global install into the real home makes this checkout the live
 # configuration for every session, so it runs only from the primary checkout
@@ -177,6 +256,10 @@ echo "Targets:"
 for entry in "${entries[@]}"; do
   echo "  ${entry%%|*} -> ${entry#*|}"
 done
+if [[ ${#excluded[@]} -gt 0 ]]; then
+  echo "Excluded (not managed on this machine; existing items stay yours):"
+  printf '  %s\n' "${excluded[@]}"
+fi
 if [[ "$LAYOUT" == managed ]]; then
   echo "Settings: missing files get minimal hook seeds; existing files remain user-owned."
 fi
@@ -207,20 +290,29 @@ is_current_target() {
   return 1
 }
 
-# Targets an earlier install recorded that this version no longer declares.
+# Previously installed targets that are now retired or excluded.
 retired=()
 if [[ -f "$manifest" ]]; then
-  while IFS=$'\t' read -r target _ _; do
+  while IFS=$'\t' read -r target source backup; do
     [[ -n "$target" && "$target" != "$MANAGED_LEDGER_HEADER" ]] || continue
     if ! is_current_target "$target"; then
       validate_target_parent "$target"
       retired+=("$target")
+      if [[ "$DRY_RUN" -eq 1 ]]; then
+        if [[ -L "$target" && "$(readlink "$target")" == "$source" ]]; then
+          echo "Would remove managed link: $target"
+          if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) ]]; then
+            echo "Would restore backup: $backup -> $target"
+          fi
+        else
+          echo "Would leave modified or missing target untouched: $target"
+          if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) ]]; then
+            echo "Would keep earlier backup at: $backup"
+          fi
+        fi
+      fi
     fi
   done <<< "$records"
-fi
-if [[ ${#retired[@]} -gt 0 ]]; then
-  echo "Retired targets to remove:"
-  printf '  %s\n' "${retired[@]}"
 fi
 
 conflicts=()
@@ -241,6 +333,9 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
       printf 'Would back up and replace: %s\n' "${conflicts[@]}"
     else
       printf 'Conflict (installation would stop): %s\n' "${conflicts[@]}"
+      if [[ "$MODE" == global && "$LAYOUT" == managed ]]; then
+        echo "Keep an existing host entry point or skill with --exclude PATH, or back up and replace every conflict with --force."
+      fi
     fi
   fi
   echo "Dry run: no changes made."
@@ -251,6 +346,9 @@ if [[ ${#conflicts[@]} -gt 0 && "$FORCE" -ne 1 ]]; then
   echo "Conflicts detected; nothing was changed:" >&2
   printf '  %s\n' "${conflicts[@]}" >&2
   echo "Review them or rerun with --force to back them up first." >&2
+  if [[ "$MODE" == global && "$LAYOUT" == managed ]]; then
+    echo "To keep an existing host entry point or skill instead, rerun with --exclude PATH for it." >&2
+  fi
   exit 2
 fi
 
@@ -260,6 +358,7 @@ temp_manifest="$transaction_dir/install.tsv"
 committed=0
 manifest_commit_started=0
 metadata_commit_started=0
+exclusions_commit_started=0
 undo_kind=()
 undo_from=()
 undo_to=()
@@ -313,6 +412,13 @@ finish_install() {
         rm -f "$metadata" || rollback_failed=1
       fi
     fi
+    if [[ "$exclusions_commit_started" -eq 1 ]]; then
+      if [[ -e "$transaction_dir/previous-exclusions" ]]; then
+        mv "$transaction_dir/previous-exclusions" "$excluded_record" || rollback_failed=1
+      else
+        rm -f "$excluded_record" || rollback_failed=1
+      fi
+    fi
   fi
   for ((index=0; index<${#seed_dirs[@]}; index++)); do
     if [[ -n "${seed_dirs[$index]}" ]]; then
@@ -335,6 +441,9 @@ if [[ -e "$manifest" || -L "$manifest" ]]; then
 fi
 if [[ -f "$metadata" ]]; then
   cp -Pp "$metadata" "$transaction_dir/previous-metadata"
+fi
+if [[ "$LAYOUT" == managed && -f "$excluded_record" ]]; then
+  cp -Pp "$excluded_record" "$transaction_dir/previous-exclusions"
 fi
 : > "$temp_manifest"
 if [[ "$LAYOUT" == managed ]]; then
@@ -403,6 +512,12 @@ if [[ ${#retired[@]} -gt 0 ]]; then
         move_for_install "$backup" "$target"
         echo "Restored backup: $target"
       fi
+    elif [[ ${#excluded[@]} -gt 0 ]] && listed "$target" "${excluded[@]}"; then
+      # The user keeps whatever is here now, so the ledger lets go of it.
+      echo "Kept excluded target that changed after install: $target"
+      if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) ]]; then
+        echo "Its earlier backup remains at: $backup"
+      fi
     else
       write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" >> "$temp_manifest"
       echo "Left retired target that changed after install: $target" >&2
@@ -450,6 +565,13 @@ mv "$temp_manifest" "$manifest"
 if [[ "$LAYOUT" == managed ]]; then
   metadata_commit_started=1
   mv "$transaction_dir/metadata" "$metadata"
+  exclusions_commit_started=1
+  if [[ ${#excluded[@]} -gt 0 ]]; then
+    printf '%s\n' "${excluded[@]}" > "$transaction_dir/exclusions"
+    mv "$transaction_dir/exclusions" "$excluded_record"
+  else
+    rm -f "$excluded_record"
+  fi
 fi
 committed=1
 echo "Installation complete."

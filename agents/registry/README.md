@@ -22,7 +22,7 @@ Modern Web Guidance의 Git 커밋은 스킬 파일을 고정하고 `sources.lock
 | --- | --- |
 | 전역·프로젝트 `install.sh` | [owned 디렉터리](../skills/README.md)를 열거. registry로 필터링하거나 외부 스킬을 다운로드하지 않음 |
 | 선택형 `external-skills.sh` | 명시한 외부 ID와 호스트를 registry에서 확인하고 잠금 커밋을 사용. `--apply`에서만 변경 |
-| 선택형 `mcp-servers.sh` | `mcp.toml`에서 선택한 호스트를 지원하는 서버 전체를 호스트의 사용자 범위에 맞춤. `--apply`에서만 변경 |
+| 선택형 `mcp-servers.sh` | `mcp.toml`에서 선택한 호스트를 지원하는 서버 전체를, 기기에서 제외한 서버만 빼고 호스트의 사용자 범위에 맞춤. `--apply`에서만 변경 |
 
 `optional`, `enabled_by_default`, `profiles`는 현재 자동 다운로드나 owned 설치 선택 정책이 아닙니다. 실제 설치·백업·파일 해시는 각 명령의 별도 설치 기록이 소유합니다. 외부 명령의 목적지·상태 경로와 지원 범위는 [외부 스킬 안내](../../docs/external-skills.md)를 따릅니다.
 
