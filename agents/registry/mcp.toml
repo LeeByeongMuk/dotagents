@@ -1,3 +1,21 @@
 schema_version = 1
 
-# MCP server entries will use [[servers]].
+# Global (user-scope) MCP servers. tooling/scripts/mcp-servers.sh applies them
+# on request; the default install does not read this file.
+# Never store secret values here: `env` lists variable names only.
+
+[[servers]]
+id = "chrome-devtools"
+hosts = ["claude"]
+source = "https://github.com/ChromeDevTools/chrome-devtools-mcp"
+license = "Apache-2.0"
+command = "npx"
+args = ["-y", "chrome-devtools-mcp@latest"]
+
+[[servers]]
+id = "playwright"
+hosts = ["claude"]
+source = "https://github.com/microsoft/playwright-mcp"
+license = "Apache-2.0"
+command = "npx"
+args = ["-y", "@playwright/mcp@latest"]

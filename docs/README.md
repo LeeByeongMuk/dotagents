@@ -13,6 +13,7 @@
 | 제품 기획과 구현 진행 | [제품 개발 워크플로우](../agents/workflows/product-development/WORKFLOW.md) |
 | 커밋 메시지 검사 | [훅 안내](../agents/hooks/README.md) |
 | 외부 스킬 설치·갱신·제거 | [외부 스킬 관리](external-skills.md) |
+| 전역 MCP 서버 적용·점검·제거 | [전역 MCP 서버 관리](mcp-servers.md) |
 | 셸·Git 설정 조각 적용 | [개발 환경 프로필](../environment/README.md) |
 | Codex 모델·권한·프로필 설정 | [Codex 설정](../agents/adapters/codex/README.md) |
 

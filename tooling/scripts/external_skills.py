@@ -316,7 +316,10 @@ def record_for_target(records, target):
 @contextmanager
 def mutation_lock(path):
     # Defer handled signals until a successful mkdir has registered cleanup.
-    mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
+    stop_signals = {signal.SIGINT, signal.SIGTERM}
+    if callable(signal.getsignal(signal.SIGHUP)):
+        stop_signals.add(signal.SIGHUP)
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, stop_signals)
     try:
         path.mkdir()  # Refuse concurrent mutations using this state directory.
         try:

@@ -11,3 +11,4 @@
 | [0003](0003-generated-host-entry-points.md) | 호스트 진입점 생성 |
 | [0004](0004-test-scope-and-placeholders.md) | 검사 범위와 자리표시자 디렉터리 |
 | [0005](0005-retire-audited-path.md) | audited 경로 제거와 Model Fit 발동 조건 |
+| [0006](0006-global-mcp-servers.md) | 전역 MCP 서버의 선언과 적용 |

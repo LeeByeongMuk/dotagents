@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Check required tools and managed links in an existing global install.
+# Check required tools, managed links and applied global MCP servers in an
+# existing global install.
 # Diagnostics only: never replace user files or install hooks.
 set -euo pipefail
 
@@ -10,6 +11,7 @@ source "$SCRIPT_DIR/lib/install-layout.sh"
 missing=0
 link_issue=0
 entry_issue=0
+mcp_issue=0
 
 check() {
   local kind="$1" name="$2" purpose="$3"
@@ -165,6 +167,14 @@ if [[ -n "$installed_repo" ]]; then
     echo "invalid: installed owned skill source; restore the source checkout before reinstalling" >&2
     link_issue=1
   fi
+  # Global MCP servers are applied on request, so only a machine with an apply
+  # record is diagnosed. The declaration comes from the installed checkout.
+  if python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    DOTAGENTS_HOME="$target_root" XDG_STATE_HOME="$state_root" DOTAGENTS_MCP_FILE="$installed_agents/registry/mcp.toml" \
+      "$SCRIPT_DIR/mcp-servers.sh" status --host claude || mcp_issue=1
+  else
+    echo "skip: global MCP servers (Python 3.11 or newer reads the declaration)"
+  fi
   echo "note: link checks do not verify host loading or execution; review and trust Codex hooks with /hooks; trust is not checked here"
 elif [[ "$link_issue" -ne 0 ]]; then
   echo "skip: host and skill links (repair the managed .agents link or source first)"
@@ -177,7 +187,7 @@ if [[ "$missing" -ne 0 ]]; then
   echo >&2
   echo "Install the missing tools, then rerun. On macOS: make deps (Homebrew). On Debian/Ubuntu: sudo apt install git jq ripgrep gh" >&2
 fi
-if [[ "$missing" -ne 0 || "$link_issue" -ne 0 || "$entry_issue" -ne 0 ]]; then
+if [[ "$missing" -ne 0 || "$link_issue" -ne 0 || "$entry_issue" -ne 0 || "$mcp_issue" -ne 0 ]]; then
   exit 1
 fi
 echo "All doctor checks passed."
