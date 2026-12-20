@@ -121,6 +121,8 @@ BRIEF                    MODEL FIT(요청 시)             EXECUTE              
 
 ### Model Fit
 
+단계별 계획에는 [호스트별 모델과 effort 기준](../../agents/README.md#작업별-모델과-effort)을 사용할 수 있다. 이 선호만으로 Model Fit을 실행하지 않는다.
+
 사용자가 모델 선택이나 비교를 요청할 때만 Brief 이후 `references/model-fit.md`로 실행 모델을 권고한다. 후보 정보, 판단 순서, 결과 기록은 그 참조가 원본이다. 권고는 전환 권한이 아니며 수용 조건·테스트·빌드 증거를 대체하지 않는다.
 
 발동 조건을 사용자 요청으로 좁힌 근거는 ADR 0005에 있다.

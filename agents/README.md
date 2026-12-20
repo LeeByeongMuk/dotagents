@@ -56,6 +56,15 @@ agents/rules/ + agents/adapters/<host>/의 지침
 
 스킬과 훅은 원본을 직접 링크하므로 기존 내용 수정이 즉시 적용됩니다. 설치 대상과 사용자 설정 소유권은 [설치 레이아웃](../docs/designs/install-layouts.md)이 정합니다. 셸·Git 설정을 복사해 적용하는 [개발 환경 프로필](../environment/README.md)은 별도 기능입니다.
 
+## 작업별 모델과 effort
+
+[Codex 선택표](adapters/codex/AGENTS.md#codex-작업별-모델과-effort)와 [Claude Code 선택표](adapters/claude/CLAUDE.md#claude-code-작업별-모델과-effort)는 각 도구의 진입점에 포함됩니다. [공통 적용 기준](rules/workflow.md#모델과-추론-수준)에 따라 계획을 세울 때 역할별로 조합을 고릅니다. 예를 들어 데이터 이행 작업에서는 테스트 작성과 복원 가능성 검토에 서로 다른 수준을 권할 수 있습니다. 지침을 설치해도 세션 모델이나 사용자 설정이 자동으로 바뀌지는 않습니다.
+
+각 표는 개인 작업 기준입니다. 같은 effort 이름도 모델마다 처리량과 결과가 다르므로, 실제로 선택할 수 있는 값과 프로젝트 검증 결과를 우선합니다.
+
+- **Codex**에서는 `/model`로 모델과 지원 수준을 확인합니다. [Max와 Ultra의 차이](https://learn.chatgpt.com/docs/models?surface=cli)와 [Persistent 모드](https://learn.chatgpt.com/docs/long-running-work?surface=app)는 용도가 다릅니다. [설정 예제](adapters/codex/README.md#설정-예제-적용)는 병렬 작업을 위한 구성입니다.
+- **Claude Code**에서는 `/model`로 별칭이 가리키는 모델을, `/effort`로 추론 수준을 확인합니다. 한 세션에서만 지정할 때는 `claude --model sonnet --effort medium`처럼 실행합니다. [모델별 지원 수준과 제한](https://code.claude.com/docs/en/model-config#adjust-effort-level)을 확인하세요.
+
 ## 작성 기준
 
 규칙에는 모델이 스스로 알 수 없는 프로젝트·사용자 정보를 적습니다. [규칙 작성 기준](../docs/decisions/0002-rule-authoring-criterion.md)을 따르고, 행동·설명은 Markdown, 목록·잠금 정보는 TOML로 관리합니다.

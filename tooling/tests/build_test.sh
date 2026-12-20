@@ -30,6 +30,20 @@ done
 # The committed output must match what the current sources produce.
 "$BUILD" --check >/dev/null || fail "committed dist output is stale; run make build"
 
+# Role preferences belong to the current host, even though the selection
+# rules and the project checks apply across hosts.
+codex="$REPO_ROOT/dist/codex/AGENTS.md"
+claude="$REPO_ROOT/dist/claude/CLAUDE.md"
+gemini="$REPO_ROOT/dist/gemini/GEMINI.md"
+grep -Fq '`gpt-6.2-sol` | `medium`' "$codex" || fail "missing routine Codex choice"
+grep -Fq '`gpt-6.3-astra` | `xhigh`' "$codex" || fail "missing high-risk Codex choice"
+grep -Fq '`sonnet` | `medium`' "$claude" || fail "missing routine Claude choice"
+grep -Fq '`opus` | `xhigh`' "$claude" || fail "missing high-risk Claude choice"
+if grep -Eq '`(sonnet|opus)`' "$codex" "$gemini" ||
+   grep -Eq '`(gpt-6\.2-sol|gpt-6\.3-astra|ultra)`' "$claude" "$gemini"; then
+  fail "model preferences leaked into a different host"
+fi
+
 # Every rule file must reach every host, so no host silently loses a rule.
 for out in "${outputs[@]}"; do
   for rule in "$REPO_ROOT"/agents/rules/*.md; do
