@@ -24,7 +24,7 @@ codex --profile quick
 
 ## 설치 진단
 
-`make doctor`는 dotagents의 기본 도구와 설치 상태를 읽기 전용으로 검사합니다. 사용자 소유 `hooks.json`의 필수 훅 등록을 확인합니다. 등록이 빠졌으면 doctor가 안내하는 예제를 수동 통합합니다. [레이아웃별 설정 계약](../../../docs/designs/install-layouts.md#사용자-설정과-hook-등록)
+`make doctor`는 dotagents의 기본 도구와 설치 상태를 읽기 전용으로 검사합니다. 선택한 훅이 `hooks.json`에 없으면 터미널에서 `make install`을 실행해 병합할 수 있습니다. [설정 소유권과 등록 계약](../../../docs/designs/install-layouts.md#사용자-설정과-hook-등록)
 
 파일 검사가 통과해도 Codex의 실제 로딩·실행과 훅 신뢰 상태는 별도로 `/hooks`에서 확인합니다. dotagents의 `make doctor`와 Codex 자체 진단 명령은 별개입니다.
 

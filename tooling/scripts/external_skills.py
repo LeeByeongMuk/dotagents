@@ -422,6 +422,23 @@ def main():
                     path=str(path), url=url).items()), "pinned source changed; use update")
     operation = "remove" if args.action == "remove" else ("update" if record else "install")
     print(f"plan: {operation} {target} for {args.host}; only selected skill link and provenance change")
+    review = os.environ.get("DOTAGENTS_EXTERNAL_SKILL_REVIEW")
+    if review is not None:
+        # The terminal installer requests a token from the CLI's actual preview.
+        # Check it again before any fetch/write, even if the pin or receipt was
+        # changed after the installer's final preview subprocess exited.
+        require(args.action == "install", "review token requires install")
+        directories = [root.stat() for root in (dest, state)]
+        identities = [(info.st_dev, info.st_ino) for info in directories]
+        data = [args.skill, args.host, str(target), str(state), identities, operation,
+                source, str(path), revision, url, previous,
+                hashlib.sha256(record_bytes).hexdigest() if record_bytes is not None else None]
+        snapshot = hashlib.sha256(json.dumps(data, separators=(",", ":")).encode()).hexdigest()
+        if args.apply:
+            require(review == snapshot, "the reviewed external skill plan changed; reselect and preview it")
+        else:
+            require(review == "preview", "invalid external skill review request")
+            print("review-snapshot: " + snapshot)
     if not args.apply:
         print("preview only: no fetch or writes; use install/update/remove with --apply")
         return
@@ -435,6 +452,10 @@ def main():
         if record:
             verify_cache(old_cache, record["source_id"], old_url, record["revision"], record["digest"])
         require(guarded(dest).is_dir(), "destination changed during operation; preserved")
+        if review is not None:
+            for directory, identity in zip((dest, state), identities):
+                info = guarded(directory).stat()
+                require((info.st_dev, info.st_ino) == identity, "the reviewed directory changed during operation; preserved")
         require(read_record(record_path) == record_bytes,
                 "install record changed during operation; preserved")
         require((not os.path.lexists(target)) if previous is None else

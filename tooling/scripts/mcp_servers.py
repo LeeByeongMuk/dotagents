@@ -7,6 +7,7 @@ if sys.version_info < (3, 11):
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -257,6 +258,23 @@ def plan(desired, recorded, actual, excluded=frozenset()):
     return steps, conflicts
 
 
+def selection_snapshot(host, config, declared_servers, state, actual):
+    """Bind a terminal selection to the declarations and ownership it reviewed.
+
+    Only the comparisons the planner makes are needed for observed servers.
+    Never include an unowned server's command, arguments or environment values
+    in the snapshot. Unrelated settings may change without affecting the plan.
+    """
+    recorded = state["hosts"].get(host, {}).get("servers", {})
+    comparisons = {}
+    for name in set(actual) & (set(declared_servers) | set(recorded)):
+        seen = observed(actual[name])
+        comparisons[name] = [name in declared_servers and seen == declared_servers[name],
+                             name in recorded and seen == recorded[name]]
+    data = [host, str(config), declared_servers, state, comparisons]
+    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
 def blocked(conflicts):
     return ("sync is blocked by " + ", ".join(name for name, _ in conflicts) + "; nothing was changed. For each one, "
             "keep this machine's server by rerunning with --exclude NAME, or take the declared one by removing "
@@ -273,6 +291,7 @@ def host_cli(home, config, verb, name, *extra):
     check_config(home, config)
     command = [os.environ.get("CLAUDE_BIN") or "claude", "mcp", verb, "-s", "user", name, *extra]
     environment = dict(os.environ)
+    environment.pop("DOTAGENTS_EXPECTED_MCP_SELECTION", None)
     if os.environ.get("DOTAGENTS_HOME"):
         environment["HOME"] = str(home)  # keep the CLI on the home this command inspects
     # The host's own output is discarded: its errors can quote config content.
@@ -301,6 +320,9 @@ def main():
     args = parser.parse_args()
     require(not args.apply or args.action in ("sync", "remove"), "--apply requires sync or remove")
     require(args.action == "sync" or not (args.exclude or args.include), "--exclude and --include require sync")
+    expected_snapshot = os.environ.get("DOTAGENTS_EXPECTED_MCP_SELECTION")
+    require(expected_snapshot is None or (args.action == "sync" and re.fullmatch(r"[0-9a-f]{64}", expected_snapshot)),
+            "invalid expected MCP selection")
     require(all(ID.fullmatch(name) for name in args.exclude + args.include), "--exclude and --include take a server ID")
     require(not set(args.exclude) & set(args.include), "a server cannot be excluded and included in the same run")
     own_registry = ROOT / "agents/registry/mcp.toml"
@@ -355,6 +377,9 @@ def main():
         guarded = (was_excluded | set(args.exclude)) - set(args.include)
         desired = {name: server for name, server in offered.items() if name not in guarded}
         actual = host_servers(config)
+        if expected_snapshot is not None:
+            require(selection_snapshot(host, config, offered, current, actual) == expected_snapshot,
+                    "the reviewed MCP selection or configuration changed; reselect and preview it")
         # Older interrupted syncs can list an excluded name as still owned.
         # Including it again must use the ordinary rules for an unowned server.
         newly_included = was_excluded.intersection(args.include)

@@ -64,6 +64,18 @@ fixed_install_entries() {
     ".codex/hooks.json|$agents/adapters/codex/hooks.json|seed|Codex required commit hook"
 }
 
+# Dry-run and doctor never expose unrelated user settings or parser output.
+registered_commit_hook() {
+  local target="$1" relative="$2" matcher=Bash
+  [[ "$relative" != .codex/* ]] || matcher='^Bash$'
+  [[ -f "$target" && ! -L "$target" ]] &&
+    jq -se --arg matcher "$matcher" --arg command '"$HOME"/.agents/hooks/commit-message/pre-tool-use.sh' '
+      length == 1 and (.[0].hooks.PreToolUse | type == "array" and
+        any(.[]; .matcher == $matcher and (.hooks | type == "array" and
+          any(.[]; .type == "command" and .command == $command))))
+    ' "$target" >/dev/null 2>&1
+}
+
 # Reject symlinked parents before managed writes, including retirement/removal.
 # Existing shared directories remain user-owned; --force does not bypass this.
 managed_target_parent() {
@@ -236,10 +248,11 @@ root_link_repository() {
 # Sidecar is data, never sourced. Old ledgers retain the unchanged three-column
 # format for project installs and for removing previous global installations.
 read_install_layout() {
-  local manifest="$1" root="$2" mode="${3:-global}" metadata line key value count=0 keys='|'
+  local manifest="$1" root="$2" mode="${3:-global}" metadata line key value version='' keys='|'
   metadata="${manifest}.meta.tsv"
   recorded_layout=unrecorded
   recorded_agents=''
+  recorded_choices=''
   if [[ -L "$manifest" || ( -e "$manifest" && ! -f "$manifest" ) ]]; then
     echo "error: expected a regular installation ledger: $manifest" >&2
     return 1
@@ -289,18 +302,40 @@ read_install_layout() {
       echo "error: invalid or duplicate managed metadata field: $metadata" >&2; return 1;
     }
     keys+="$key|"
-    count=$((count + 1))
     case "$key" in
-      version) [[ "$value" == 1 ]] || return 1 ;;
+      version) [[ "$value" == 1 || "$value" == 2 ]] || return 1; version="$value" ;;
       layout) [[ "$value" == managed ]] || return 1; recorded_layout="$value" ;;
       agents) [[ "$value" == /* && "$value" != *'|'* ]] || return 1; recorded_agents="$value" ;;
       target_root) [[ "$value" == "$root" ]] || return 1 ;;
+      choices) [[ "$mode" == global && "$value" == '{'*'}' ]] || return 1; recorded_choices="$value" ;;
       *) echo "error: unknown managed metadata field: $key" >&2; return 1 ;;
     esac
   done < "$metadata"
-  [[ "$count" -eq 4 && "$keys" == *'|version|'* && "$keys" == *'|layout|'* && "$keys" == *'|agents|'* && "$keys" == *'|target_root|'* ]] || {
+  [[ "$keys" == *'|layout|'* && "$keys" == *'|agents|'* && "$keys" == *'|target_root|'* &&
+    ( ( "$version" == 1 && -z "$recorded_choices" ) || ( "$version" == 2 && -n "$recorded_choices" ) ) ]] || {
     echo "error: incomplete managed installation metadata: $metadata" >&2; return 1;
   }
+}
+
+# Older noninteractive installations have no choices and need no Python here.
+install_choices() {
+  local operation="$1"
+  shift
+  if ! command -v python3 >/dev/null; then
+    echo 'error: interactive install settings require Python 3.9 or later' >&2
+    return 1
+  fi
+  python3 -B "$SCRIPT_DIR/install_choices.py" "$operation" "$target_root" "$fixed" "$@"
+}
+
+# Keep the noninteractive v1 and project paths independent of Python. A skipped
+# mv -n can return zero, so also check that it consumed the source.
+move_to_empty_target() {
+  if [[ -n "$recorded_choices" || -n "${choice_plan:-}" ]]; then
+    (trap '' HUP INT TERM; install_choices move "$1" "$2")
+  else
+    finish_file_operation mv -n "$1" "$2" && [[ ! -e "$1" && ! -L "$1" ]]
+  fi
 }
 
 # Install and removal recognize the recorded link text, even when its source
