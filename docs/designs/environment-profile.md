@@ -7,7 +7,7 @@
 | 대상 | 소유자와 적용 방식 |
 |---|---|
 | 공통 AI 규칙·스킬·호스트 지침 | [managed 설치](install-layouts.md)가 원본에 연결. 이 프로필과 별개 |
-| Claude·Codex 훅 설정 | 사용자 소유. 전역 설치 시 파일이 없을 때만 최소 설정 생성 |
+| Claude·Codex 훅 설정 | 사용자 소유. 전역 설치 시 없는 파일은 최소 설정으로 생성하고 기존 파일은 터미널에서 동의한 방식으로만 변경 |
 | 이동 가능한 셸·Git 조각 | 사용자가 선택한 별도 chezmoi source → destination의 `.config/dotagents-environment/` |
 | 셸 시작 파일과 기존 Git 설정 | 사용자 소유. 수동 include로 활성화 |
 | config·persistent state·cache | 기기별 전용 경로. source와 함께 Git으로 공유하지 않음 |

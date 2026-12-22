@@ -12,6 +12,7 @@ link_issue=0
 entry_issue=0
 mcp_issue=0
 excluded_targets=""
+choice_status=""
 
 check() {
   local kind="$1" name="$2" purpose="$3"
@@ -68,7 +69,9 @@ fi
 
 # A target the user excluded from a managed install is theirs by choice.
 is_excluded() {
-  [[ -n "$excluded_targets" ]] && grep -Fqx -- "$1" <<< "$excluded_targets"
+  if [[ -n "$excluded_targets" ]] && grep -Fqx -- "$1" <<< "$excluded_targets"; then return 0; fi
+  local relative="${1#"$target_root"/}"
+  [[ -n "$choice_status" ]] && grep -Fqx -- $'skip\t'"${relative%/*}" <<< "$choice_status"
 }
 
 report_managed_link() {
@@ -108,8 +111,28 @@ check_link() {
 
 if [[ -n "$installed_agents" ]]; then
   fixed="$(fixed_install_entries global "$installed_agents")"
+  if [[ -n "$recorded_choices" ]]; then
+    if ! choice_status="$(install_choices check "$recorded_choices" "$excluded_targets")"; then
+      echo "invalid: check interactive settings and merged instructions before reinstalling" >&2
+      link_issue=1
+      choice_status=""
+    fi
+  fi
   while IFS='|' read -r relative source kind label; do
     target="$target_root/$relative"
+    if [[ -n "$choice_status" ]] && grep -Fqx -- $'merged\t'"$relative" <<< "$choice_status"; then
+      echo "ok: merged host entry point ($target)"
+      continue
+    fi
+    if [[ "$kind" == seed && -n "$choice_status" ]] && grep -Fqx -- $'skip\t'"$relative" <<< "$choice_status"; then
+      echo "excluded: $label ($target); left out of this install by choice"
+      continue
+    fi
+    if [[ -n "$choice_status" ]] && grep -Fqx -- $'invalid\t'"$relative" <<< "$choice_status"; then
+      echo "invalid: $label ($target); review the file and duplicate hook registrations before reinstalling" >&2
+      link_issue=1
+      continue
+    fi
     # Only what the installer lets a machine exclude is skipped here.
     if [[ "$kind" == host ]] && is_excluded "$target"; then
       echo "excluded: $label ($target); left out of this install by choice"
@@ -121,17 +144,10 @@ if [[ -n "$installed_agents" ]]; then
     fi
     if [[ "$kind" == seed ]]; then
       # User-owned settings are deliberately not link targets or ledger rows.
-      # Inspect only the required command and matcher; do not print config data.
-      matcher=Bash
-      [[ "$relative" != .codex/* ]] || matcher='^Bash$'
-      if [[ -f "$target" && ! -L "$target" ]] && jq -se --arg matcher "$matcher" --arg command '"$HOME"/.agents/hooks/commit-message/pre-tool-use.sh' '
-        length == 1 and (.[0].hooks.PreToolUse | type == "array" and
-          any(.[]; .matcher == $matcher and (.hooks | type == "array" and
-            any(.[]; .type == "command" and .command == $command))))
-      ' "$target" >/dev/null 2>&1; then
+      if registered_commit_hook "$target" "$relative"; then
         echo "ok: $label registration (user-owned $target)"
       else
-        echo "missing: $label registration ($target); manually integrate the PreToolUse hook from $source into a regular user-owned file, then rerun doctor" >&2
+        echo "missing: $label registration ($target); run make install in a terminal or manually integrate the PreToolUse hook from $source into a regular user-owned file, then rerun doctor" >&2
         link_issue=1
       fi
     elif [[ "$kind" == host ]]; then

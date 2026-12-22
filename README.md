@@ -6,7 +6,7 @@ Claude Code, Codex, Gemini에서 함께 쓰는 작업 규칙과 스킬을 모았
 
 ## 빠른 시작
 
-Git, Bash, make, jq, ripgrep이 필요합니다. 전역 설치에는 `main` 브랜치를 사용합니다. 설치 후에도 에이전트가 이 저장소의 파일을 읽으므로 계속 보관할 위치에 복제하세요.
+Git, Bash, make, jq, ripgrep과 Python 3.9 이상이 필요합니다. 전역 설치에는 `main` 브랜치를 사용합니다. 설치 후에도 에이전트가 이 저장소의 파일을 읽으므로 계속 보관할 위치에 복제하세요.
 
 ```bash
 git clone --branch main https://github.com/LeeByeongMuk/dotagents.git
@@ -15,24 +15,17 @@ cd dotagents
 
 macOS에서 Homebrew를 쓴다면 여기서 `make deps`로 Git, jq, ripgrep, GitHub CLI를 설치할 수 있습니다.
 
-전역 설치는 `managed` 방식입니다. Claude의 `settings.json`과 Codex의 `hooks.json`이 일반 파일이면 그대로 사용합니다. 파일이 없으면 커밋 메시지 검사에 필요한 훅 설정을 만듭니다.
-
-먼저 어떤 경로가 바뀌는지 확인하세요.
-
-```bash
-make install-dry
-```
-
-이미 쓰던 전역 지침이나 이름이 같은 스킬이 있으면 충돌로 표시됩니다. [유지할지 교체할지](docs/install.md#기존-전역-설정이-있을-때) 고른 뒤 진행하세요.
-
-출력을 확인한 뒤 설치하고 연결 상태를 점검하세요.
+터미널에서 다음 명령을 실행하세요. `make install-dry`로 변경할 경로를 먼저 볼 수도 있습니다.
 
 ```bash
 make install
-make doctor
 ```
 
-`make doctor`가 빠진 훅을 알려주면 안내된 예제를 참고해 기존 설정에 추가하세요. Codex에서는 `/hooks`를 열어 훅을 검토하고 신뢰해야 실행됩니다. 설치를 마치면 평소처럼 작업할 프로젝트에서 에이전트를 시작하세요.
+1. **기본 설치**는 세 에이전트와 기본 스킬, Claude·Codex 커밋 훅을 연결합니다. **사용자 지정**에서는 필요한 도구와 스킬, 훅만 고를 수 있습니다.
+2. 기존 전역 지침을 만나면 유지, 백업 후 교체, 병합 중에서 고릅니다. Claude의 `settings.json`이나 Codex의 `hooks.json`에 등록이 빠졌다면 **커밋 검사 훅만 병합**을 선택해 개인 설정을 유지하세요. [항목별 선택과 복원](docs/install.md#기존-전역-설정이-있을-때)
+3. 적용 계획을 확인하고 `1`을 누르면 설치하고 진단합니다. `2`는 처음부터 다시 선택하고 `q`는 취소합니다. Codex에서는 `/hooks`로 훅을 검토하고 신뢰해야 실행됩니다.
+
+다음부터 `make install`은 이 기기에 저장한 선택으로 갱신합니다. 선택을 바꾸거나 MCP 서버·외부 스킬을 추가하려면 `make configure`, 상세 진단은 `make doctor`를 실행하세요.
 
 기존 legacy 설치를 사용한다면 기록된 백업을 복원한 뒤 전환하세요. [이행과 제거](docs/designs/install-layouts.md#이행과-제거)
 

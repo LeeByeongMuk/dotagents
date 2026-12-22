@@ -55,6 +55,11 @@ required=(
   agents/registry/skills.toml agents/registry/mcp.toml agents/registry/hooks.toml
   agents/registry/plugins.toml agents/registry/sources.lock
   tooling/scripts/install.sh tooling/scripts/uninstall.sh tooling/scripts/check.sh
+  tooling/scripts/install_choices.py tooling/scripts/install_menu.py
+  tooling/scripts/install_files.py tooling/scripts/install_merge.py tooling/scripts/install_extras.py
+  tooling/tests/install_menu_test.sh tooling/tests/install_menu_test.py
+  tooling/tests/install_files_test.sh tooling/tests/install_merge_test.sh
+  tooling/tests/install_extras_test.sh tooling/tests/install_extras_test.py
   tooling/scripts/build.sh
   tooling/scripts/check-sources.sh
   tooling/scripts/doctor.sh
