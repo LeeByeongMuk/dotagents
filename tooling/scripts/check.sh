@@ -50,7 +50,8 @@ required=(
   agents/integrations/skills/modern-web-guidance/README.md
   agents/integrations/skills/modern-web-guidance/run.sh
   agents/adapters/claude/CLAUDE.md agents/adapters/codex/AGENTS.md
-  agents/adapters/codex/hooks.json
+  agents/adapters/codex/hooks.json agents/adapters/codex/models.toml
+  tooling/scripts/codex-model.py tooling/tests/codex_model_test.sh
   agents/adapters/gemini/GEMINI.md agents/registry/README.md
   agents/registry/skills.toml agents/registry/mcp.toml agents/registry/hooks.toml
   agents/registry/plugins.toml agents/registry/sources.lock
