@@ -35,17 +35,33 @@ done
 codex="$REPO_ROOT/dist/codex/AGENTS.md"
 claude="$REPO_ROOT/dist/claude/CLAUDE.md"
 gemini="$REPO_ROOT/dist/gemini/GEMINI.md"
-grep -Fq '`gpt-6.2-sol` | `medium`' "$codex" || fail "missing routine Codex choice"
-grep -Fq '`gpt-6.3-astra` | `xhigh`' "$codex" || fail "missing high-risk Codex choice"
-grep -Fq '`sonnet` | `medium`' "$claude" || fail "missing routine Claude choice"
-grep -Fq '`opus` | `xhigh`' "$claude" || fail "missing high-risk Claude choice"
-if grep -Eq '`(sonnet|opus)`' "$codex" "$gemini" ||
-   grep -Eq '`(gpt-6\.2-sol|gpt-6\.3-astra|ultra)`' "$claude" "$gemini"; then
+check_role() {
+  local role="$1" codex_choice="$2" claude_choice="$3"
+  grep -F "$role" "$codex" | grep -Fq "| $codex_choice |" || fail "wrong Codex choice for $role"
+  grep -F "$role" "$claude" | grep -Fq "| $claude_choice |" || fail "wrong Claude choice for $role"
+}
+check_role '오탈자' 'Sol | `medium`' '`sonnet` | `medium`'
+check_role '기능 구현' 'Sol | `high`' '`sonnet` | `high`'
+check_role '디버깅' 'Astra | `max`' '`opus` | `max`'
+check_role '고위험' 'Astra | `max`' '`opus` | `max`'
+check_role '대규모 분석' 'Astra | `ultra`' '`opus` | `max`'
+check_role '최종 결과만' 'Astra | Persistent' '`opus` | `max` + `/goal`'
+grep -Fq '`/goal`' "$codex" || fail "missing CLI goal option"
+grep -Fq '| `fable` | `max` |' "$claude" || fail "missing Fable review choice"
+grep -Fq '| `fable` | `max` + `/goal` |' "$claude" || fail "missing long-running Fable choice"
+
+if grep -Eiq '^\|.*(gpt-[0-9]|claude-(sonnet|opus|fable)-[0-9])' "$codex" "$claude"; then
+  fail "task preferences must not pin a model version"
+fi
+if grep -Eiq '(sonnet|opus|fable)' "$codex" "$gemini" ||
+   grep -Eiq '(^|[^a-z])(sol|astra|ultra|persistent)([^a-z]|$)' "$claude" "$gemini" ||
+   grep -Fq '/goal' "$gemini"; then
   fail "model preferences leaked into a different host"
 fi
 
 # Every rule file must reach every host, so no host silently loses a rule.
 for out in "${outputs[@]}"; do
+  grep -Fxq '### 장기 작업 위임' "$REPO_ROOT/$out" || fail "missing delegation guidance in $out"
   for rule in "$REPO_ROOT"/agents/rules/*.md; do
     marker="$(sed -n '3p' "$rule")"
     [[ -n "$marker" ]] || fail "rule file has an empty third line: $rule"

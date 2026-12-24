@@ -58,12 +58,12 @@ agents/rules/ + agents/adapters/<host>/의 지침
 
 ## 작업별 모델과 effort
 
-[Codex 선택표](adapters/codex/AGENTS.md#codex-작업별-모델과-effort)와 [Claude Code 선택표](adapters/claude/CLAUDE.md#claude-code-작업별-모델과-effort)는 각 도구의 진입점에 포함됩니다. [공통 적용 기준](rules/workflow.md#모델과-추론-수준)에 따라 계획을 세울 때 역할별로 조합을 고릅니다. 예를 들어 데이터 이행 작업에서는 테스트 작성과 복원 가능성 검토에 서로 다른 수준을 권할 수 있습니다. 지침을 설치해도 세션 모델이나 사용자 설정이 자동으로 바뀌지는 않습니다.
+[Codex 선택표](adapters/codex/AGENTS.md#codex-작업별-모델과-effort)와 [Claude Code 선택표](adapters/claude/CLAUDE.md#claude-code-작업별-모델과-effort)는 각 도구의 진입점에 포함되는 개인 작업 기준입니다. [공통 적용 기준](rules/workflow.md#모델과-추론-수준)에 따라 새로 선택할 때는 같은 계열에서 현재 사용할 수 있는 최신 정식 버전을 우선합니다. 지침을 설치해도 저장된 모델 ID나 실행 중인 세션의 설정이 자동으로 바뀌지는 않습니다.
 
-각 표는 개인 작업 기준입니다. 같은 effort 이름도 모델마다 처리량과 결과가 다르므로, 실제로 선택할 수 있는 값과 프로젝트 검증 결과를 우선합니다.
+같은 기능 구현이라도 함께 검토하며 진행할 때와 [최종 결과만 검토할 때](rules/workflow.md#장기-작업-위임)는 권장 조합이 다릅니다. 장기 작업을 맡길 때는 원하는 결과, 지켜야 할 제약, 완료를 입증할 검사와 중간에 멈출 조건을 알려 주세요. 예를 들어 “검색 필터를 구현하고 기존 URL 호환성과 전체 테스트 통과를 확인해 줘. 배포는 하지 말고 최종 변경과 검증 결과를 보여 줘.”처럼 요청할 수 있습니다.
 
-- **Codex**에서는 `/model`로 모델과 지원 수준을 확인합니다. [Max와 Ultra의 차이](https://learn.chatgpt.com/docs/models?surface=cli)와 [Persistent 모드](https://learn.chatgpt.com/docs/long-running-work?surface=app)는 용도가 다릅니다. [설정 예제](adapters/codex/README.md#설정-예제-적용)는 병렬 작업을 위한 구성입니다.
-- **Claude Code**에서는 `/model`로 별칭이 가리키는 모델을, `/effort`로 추론 수준을 확인합니다. 한 세션에서만 지정할 때는 `claude --model sonnet --effort medium`처럼 실행합니다. [모델별 지원 수준과 제한](https://code.claude.com/docs/en/model-config#adjust-effort-level)을 확인하세요.
+- **Codex**에서는 CLI의 `/model`에서 Sol이나 Astra에 해당하는 실제 모델을 선택합니다. [Max와 Ultra](https://learn.chatgpt.com/docs/models?surface=cli#know-when-to-use-max-or-ultra)는 각각 한 문제의 깊은 추론과 병렬 작업에 적합합니다. [장기 작업](https://learn.chatgpt.com/docs/long-running-work?surface=app)에는 데스크톱 앱의 Persistent 또는 CLI의 `/goal`을 사용합니다. [설정 예제](adapters/codex/README.md#설정-예제-적용)는 특정 버전을 지정한 병렬 작업용 예제입니다.
+- **Claude Code**에서는 [모델 별칭](https://code.claude.com/docs/en/model-config#model-aliases)이 가리키는 버전이 제공처와 계정 설정에 따라 달라집니다. 장기 작업이라면 `claude --model opus --effort max`로 시작하고 [`/goal`](https://code.claude.com/docs/en/goal)에 완료 조건을 적습니다. 이렇게 지정한 [`max`](https://code.claude.com/docs/en/model-config#adjust-effort-level)는 해당 세션에만 적용됩니다. [Fable](https://code.claude.com/docs/en/model-config#work-with-fable)은 요금제에 따라 별도 크레딧을 사용할 수 있습니다.
 
 ## 작성 기준
 

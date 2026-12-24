@@ -41,7 +41,7 @@ The adopted product document is the authority for product facts. Keep it and at 
 
 ### Model Fit
 
-Role-based model and effort preferences in a multi-stage plan do not trigger Model Fit, pin the running model, or authorize delegation.
+Model, effort, and execution mode preferences in a multi-stage plan do not trigger Model Fit, change the active session, or authorize delegation.
 
 After the Brief is current and before Execute, read and apply `references/model-fit.md` only when the user explicitly asks to choose or compare models. A host that merely offers several models is not a trigger. That reference owns the candidate inventory, decision order, and result record.
 
