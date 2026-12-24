@@ -3,7 +3,7 @@
 .DEFAULT_GOAL := help
 BREW ?= brew
 
-.PHONY: help deps doctor build check test install install-dry uninstall
+.PHONY: help deps doctor build check test install install-dry configure uninstall
 
 help: ## 타깃 목록
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{ printf "  %-14s %s\n", $$1, $$2 }'
@@ -27,8 +27,11 @@ test: ## 모든 회귀 테스트
 install-dry: ## 전역 설치 미리보기 (대상과 충돌 확인)
 	./tooling/scripts/install.sh --dry-run --global
 
-install: ## 전역 설치 (기존 호스트 설정 보존)
-	./tooling/scripts/install.sh --global
+install: ## 전역 설치 또는 갱신 (터미널에서 충돌 해결)
+	@./tooling/scripts/install.sh --global --interactive
+
+configure: ## 이 기기의 에이전트·스킬·훅 선택 변경 및 부가 기능 설정
+	@./tooling/scripts/install.sh --global --configure
 
 uninstall: ## 전역 제거
 	./tooling/scripts/uninstall.sh --global

@@ -1,7 +1,7 @@
 # ADR 0008: 전역 설치를 managed로 통일
 
 - 날짜: 2026-12-10
-- 상태: ACCEPTED
+- 상태: ACCEPTED. 대화형 선택과 사용자 파일 편집은 [ADR 0009](0009-interactive-install.md)에서 일부 변경했습니다.
 
 ## 맥락
 

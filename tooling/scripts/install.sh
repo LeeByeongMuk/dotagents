@@ -9,6 +9,11 @@ source "$SCRIPT_DIR/lib/paths.sh"
 DRY_RUN=0
 FORCE=0
 MODE=""
+menu=quiet
+choice_plan=""
+selected_settings=""
+optional_tools=""
+selected_hosts=""
 layout_option=0
 PROJECT_DIR=""
 EXCLUDE=()
@@ -16,6 +21,7 @@ INCLUDE=()
 
 usage() {
   echo "Usage: $0 [--dry-run] [--force] [--global [--layout managed] [--exclude PATH]... [--include PATH]... | --project PATH]"
+  echo "       $0 --global [--interactive | --configure]"
 }
 
 fail() {
@@ -27,6 +33,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN=1 ;;
     --force) FORCE=1 ;;
+    --interactive|--configure)
+      [[ "$menu" == quiet ]] || fail "choose only one interactive mode"
+      if [[ "$1" == --configure ]]; then menu=configure; else menu=install; fi
+      ;;
     --global)
       [[ "$MODE" != project ]] || fail "--global and --project cannot be combined"
       MODE="global"
@@ -55,6 +65,15 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 MODE="${MODE:-global}"
+
+if [[ "$menu" != quiet ]]; then
+  [[ "$MODE" == global && "$FORCE" == 0 && "$DRY_RUN" == 0 && ${#EXCLUDE[@]} == 0 && ${#INCLUDE[@]} == 0 ]] ||
+    fail "interactive setup requires --global without --dry-run, --force, --include or --exclude"
+  if [[ ! -t 0 || ! -t 1 ]]; then
+    [[ "$menu" != configure ]] || fail "make configure requires an interactive terminal"
+    menu=quiet
+  fi
+fi
 
 if [[ "$MODE" == project ]]; then
   [[ "$layout_option" -eq 0 ]] || fail "--layout is global only"
@@ -88,6 +107,10 @@ fi
 read_install_layout "$manifest" "$target_root" "$MODE" || fail "invalid installation metadata; restore it before continuing"
 if [[ "$MODE" == global ]]; then
   if [[ "$recorded_layout" != managed && -f "$manifest" ]]; then
+    if [[ "$menu" != quiet ]]; then
+      echo "이전 전역 설치를 발견했습니다. 아래 복원 대상을 검토한 뒤 make uninstall, make install 순으로 실행하세요."
+      "$SCRIPT_DIR/uninstall.sh" --dry-run --global
+    fi
     fail "previous installation found: review uninstall.sh --dry-run --global, then uninstall before reinstalling"
   fi
   if [[ -L "$target_root/.agents" ]]; then
@@ -179,13 +202,6 @@ if [[ "$MODE" == global ]]; then
       [[ ${#still_excluded[@]} -eq 0 ]] || excluded=("${still_excluded[@]}")
     done
   fi
-  if [[ ${#excluded[@]} -gt 0 ]]; then
-    installed_entries=()
-    for entry in "${entries[@]}"; do
-      listed "${entry%%|*}" "${excluded[@]}" || installed_entries+=("$entry")
-    done
-    entries=("${installed_entries[@]}")
-  fi
 fi
 
 # A global install into the real home makes this checkout the live
@@ -221,15 +237,54 @@ validate_seed_target() {
   [[ ! -e "$target" || -f "$target" ]] || fail "settings path is not a regular file: $target"
 }
 
+if [[ "$MODE" == global && ( "$menu" != quiet || -n "$recorded_choices" ) ]]; then
+  command -v jq >/dev/null || fail "interactive settings require jq"
+  if [[ "$DRY_RUN" == 1 ]]; then menu=preview; fi
+  kept=""
+  if [[ ${#excluded[@]} -gt 0 ]]; then kept="$(printf '%s\n' "${excluded[@]}")"; fi
+  choice_plan="$(install_choices plan "$recorded_choices" "$recorded_exclusions" "$menu" "$owned_skills" "$recorded_entries" "$kept")"
+  # A terminal cancellation yields no plan. The EXIT trap releases any lock.
+  [[ -n "$choice_plan" ]] || exit 0
+  selected_settings="$(jq -ce '.choices' <<< "$choice_plan")"
+  optional_tools="$(jq -r '.extras | join(" ")' <<< "$choice_plan")"
+  selected_hosts="$(jq -r '.choices.hosts | join(" ")' <<< "$choice_plan")"
+  kept="$(jq -r '.choices.excluded[]' <<< "$choice_plan")"
+  excluded=()
+  while IFS= read -r relative; do
+    [[ -n "$relative" ]] || continue
+    listed "$target_root/$relative" "${excludable[@]}" || fail "unexpected exclusion: $relative"
+    excluded+=("$target_root/$relative")
+  done <<< "$kept"
+  if [[ ${#INCLUDE[@]} -gt 0 && ${#excluded[@]} -gt 0 ]]; then
+    for path in "${INCLUDE[@]}"; do
+      if listed "$(exclusion_target "$path")" "${excluded[@]}"; then
+        fail "cannot include $path with the current host selection; use make configure"
+      fi
+    done
+  fi
+  # The terminal plan owns only newly seeded or explicitly edited settings.
+  # Keep the original seed-only code path for installations without choices.
+  seeds=()
+fi
+if [[ ${#excluded[@]} -gt 0 ]]; then
+  installed_entries=()
+  for entry in "${entries[@]}"; do
+    listed "${entry%%|*}" "${excluded[@]}" || installed_entries+=("$entry")
+  done
+  entries=("${installed_entries[@]}")
+fi
+
 for entry in "${entries[@]}"; do
   validate_target_parent "${entry%%|*}"
 done
 
 if [[ "$MODE" == global ]]; then
-  for entry in "${seeds[@]}"; do
-    validate_target_parent "${entry%%|*}"
-    validate_seed_target "${entry%%|*}"
-  done
+  if [[ ${#seeds[@]} -gt 0 ]]; then
+    for entry in "${seeds[@]}"; do
+      validate_target_parent "${entry%%|*}"
+      validate_seed_target "${entry%%|*}"
+    done
+  fi
   if [[ -f "$manifest" ]]; then
     while IFS=$'\t' read -r target _ _; do
       [[ -z "$target" || "$target" == "$MANAGED_LEDGER_HEADER" ]] || validate_target_parent "$target"
@@ -237,22 +292,32 @@ if [[ "$MODE" == global ]]; then
   fi
 fi
 
-echo "Mode: $MODE"
-if [[ "$MODE" == global ]]; then
-  echo "Layout: managed"
-fi
-echo "Repository: $REPO_ROOT"
-echo "Manifest: $manifest"
-echo "Targets:"
-for entry in "${entries[@]}"; do
-  echo "  ${entry%%|*} -> ${entry#*|}"
-done
-if [[ ${#excluded[@]} -gt 0 ]]; then
-  echo "Excluded (not managed on this machine; existing items stay yours):"
-  printf '  %s\n' "${excluded[@]}"
-fi
-if [[ "$MODE" == global ]]; then
-  echo "Settings: missing files get minimal hook seeds; existing files remain user-owned."
+if [[ "$menu" == quiet || "$menu" == preview ]]; then
+  echo "Mode: $MODE"
+  if [[ "$MODE" == global ]]; then echo "Layout: managed"; fi
+  echo "Repository: $REPO_ROOT"
+  echo "Manifest: $manifest"
+  echo "Targets:"
+  for entry in "${entries[@]}"; do
+    echo "  ${entry%%|*} -> ${entry#*|}"
+  done
+  if [[ ${#excluded[@]} -gt 0 ]]; then
+    echo "Excluded (not managed on this machine; existing items stay yours):"
+    printf '  %s\n' "${excluded[@]}"
+  fi
+  if [[ "$MODE" == global && -z "$choice_plan" ]]; then
+    echo "Settings: missing files get minimal hook seeds; existing files remain user-owned."
+    if [[ "$DRY_RUN" -eq 1 ]] && command -v jq >/dev/null; then
+      for entry in "${seeds[@]}"; do
+        target="${entry%%|*}"
+        if [[ ! -e "$target" ]]; then
+          echo "Would create hook settings: $target"
+        elif ! registered_commit_hook "$target" "${target#"$target_root"/}"; then
+          echo "Review hook registration: $target (make install in a terminal)"
+        fi
+      done
+    fi
+  fi
 fi
 
 previous_source() {
@@ -312,6 +377,10 @@ for entry in "${entries[@]}"; do
   if [[ -e "$target" || -L "$target" ]]; then
     current="$(install_link_destination "$target")"
     if [[ -n "$current" ]] && is_managed_link "$target" "$current"; then
+      continue
+    fi
+    if [[ "$menu" == install || "$menu" == configure ]]; then
+      install_choices verify "${target#"$target_root"/}" "$target" <<< "$choice_plan"
       continue
     fi
     conflicts+=("$target")
@@ -396,7 +465,7 @@ finish_install() {
           echo "Cannot restore occupied target: $original" >&2
           rollback_failed=1
         else
-          mv "$destination" "$original" || rollback_failed=1
+          move_to_empty_target "$destination" "$original" || rollback_failed=1
         fi
       fi
     done
@@ -424,16 +493,18 @@ finish_install() {
   fi
   for ((index=0; index<${#seed_dirs[@]}; index++)); do
     if [[ -n "${seed_dirs[$index]}" ]]; then
-      rm -r "${seed_dirs[$index]}"
+      rm -r "${seed_dirs[$index]}" || status=1
     fi
   done
   if [[ "$rollback_failed" -eq 0 ]]; then
-    rm -r "$transaction_dir"
+    rm -r "$transaction_dir" || status=1
   else
     echo "Rollback incomplete; recovery files kept in: $transaction_dir" >&2
   fi
   release_install_lock || status=1
-  exit "$status"
+  if [[ "$committed" -ne 1 || "$status" -ne 0 ]]; then exit "$status"; fi
+  trap - HUP INT TERM
+  set -e
 }
 
 trap finish_install EXIT
@@ -456,8 +527,22 @@ fi
 # Record undo operations before each mutation so errors and signals can also
 # recover the target whose replacement has not finished yet.
 move_for_install() {
+  local index=${#undo_kind[@]}
   undo_kind+=("move") undo_from+=("$1") undo_to+=("$2")
-  mv "$1" "$2"
+  if [[ "$2" == "$transaction_dir/"* ]]; then
+    mv "$1" "$2"
+  elif ! move_to_empty_target "$1" "$2"; then
+    # The occupied destination belongs to someone else, including on rollback.
+    unset "undo_kind[$index]" "undo_from[$index]" "undo_to[$index]"
+    fail "could not move $1 to an empty path: $2"
+  fi
+}
+
+retire_managed_link() {
+  local target="$1" expected="$2" saved="$transaction_dir/link.${#undo_kind[@]}"
+  move_for_install "$target" "$saved"
+  [[ -L "$saved" && "$(install_link_destination "$saved")" == "$expected" ]] ||
+    fail "managed link changed during installation: $target"
 }
 
 backup_target() {
@@ -474,6 +559,19 @@ backup_target() {
     backup="$prefix.$timestamp.$suffix"
   done
   move_for_install "$from" "$backup"
+}
+
+replace_conflict() {
+  local target="$1" relative="${1#"$target_root"/}"
+  if [[ "$FORCE" -ne 1 ]]; then
+    [[ "$menu" == install || "$menu" == configure ]] || fail "conflict before installing link: $target"
+    install_choices verify "$relative" "$target" <<< "$choice_plan"
+  fi
+  backup_target "$target"
+  if [[ "$FORCE" -ne 1 ]]; then
+    install_choices verify "$relative" "$backup" <<< "$choice_plan"
+    echo "원본 백업  $backup"
+  fi
 }
 
 for entry in "${entries[@]}"; do
@@ -493,14 +591,12 @@ for entry in "${entries[@]}"; do
         write_install_row "$MODE" "$target_root" "$target" "$source" "$backup" >> "$temp_manifest"
         continue
       fi
-      move_for_install "$target" "$transaction_dir/link.${#undo_kind[@]}"
+      retire_managed_link "$target" "$current"
     else
-      [[ "$FORCE" -eq 1 ]] || fail "conflict before installing link: $target"
-      backup_target "$target"
+      replace_conflict "$target"
     fi
   elif [[ -e "$target" ]]; then
-    [[ "$FORCE" -eq 1 ]] || fail "conflict before installing link: $target"
-    backup_target "$target"
+    replace_conflict "$target"
   fi
 
   mkdir -p "$(dirname "$target")"
@@ -531,7 +627,7 @@ if [[ ${#retired[@]} -gt 0 ]]; then
     backup="$(previous_backup "$target")"
     current="$(install_link_destination "$target")"
     if [[ "$current" == "$source" ]]; then
-      move_for_install "$target" "$transaction_dir/link.${#undo_kind[@]}"
+      retire_managed_link "$target" "$source"
       echo "Removed retired link: $target"
       if [[ "$backup" != "-" && ( -e "$backup" || -L "$backup" ) && ! -e "$target" && ! -L "$target" ]]; then
         move_for_install "$backup" "$target"
@@ -550,7 +646,7 @@ if [[ ${#retired[@]} -gt 0 ]]; then
   done
 fi
 
-if [[ "$MODE" == global ]]; then
+if [[ "$MODE" == global && ${#seeds[@]} -gt 0 ]]; then
   for entry in "${seeds[@]}"; do
     target="${entry%%|*}"
     source="${entry#*|}"
@@ -583,7 +679,14 @@ if [[ "$MODE" == global ]]; then
       fail "could not seed user settings: $target"
     fi
   done
-  printf 'version\t1\nlayout\tmanaged\nagents\t%s\ntarget_root\t%s\n' "$REPO_ROOT/agents" "$target_root" > "$transaction_dir/metadata"
+fi
+if [[ "$MODE" == global ]]; then
+  version=1
+  if [[ -n "$selected_settings" ]]; then version=2; fi
+  printf 'version\t%s\nlayout\tmanaged\nagents\t%s\ntarget_root\t%s\n' "$version" "$REPO_ROOT/agents" "$target_root" > "$transaction_dir/metadata"
+  if [[ -n "$selected_settings" ]]; then
+    printf 'choices\t%s\n' "$selected_settings" >> "$transaction_dir/metadata"
+  fi
 fi
 manifest_commit_started=1
 mv "$temp_manifest" "$manifest"
@@ -598,8 +701,32 @@ if [[ "$MODE" == global ]]; then
     rm -f "$excluded_record"
   fi
 fi
+if [[ -n "$choice_plan" ]]; then
+  # This is the last fallible step under the install lock. The child rolls back
+  # its file edits on failure. Do not interrupt the shell between its successful
+  # return and marking the link transaction committed.
+  trap '' HUP INT TERM
+  install_choices apply <<< "$choice_plan"
+fi
 committed=1
+finish_install
 echo "Installation complete."
-if [[ "$MODE" == global ]]; then
-  echo "Run make doctor to check required hook registration; manually integrate existing user settings when reported."
+if [[ "$menu" == install || "$menu" == configure ]]; then
+  result=0
+  if [[ -n "$optional_tools" ]]; then
+    install_choices extras "$state_root" "$optional_tools" "$selected_hosts" || result=1
+  fi
+  if report="$("$SCRIPT_DIR/doctor.sh" 2>&1)"; then
+    echo "설치 진단을 통과했습니다. 상세 결과는 make doctor로 확인하세요."
+    if jq -e '.hooks | index("codex") != null' <<< "$selected_settings" >/dev/null; then
+      echo "Codex에서 /hooks로 등록된 명령을 검토하고 신뢰 여부를 결정하세요."
+    fi
+  else
+    echo "$report" >&2
+    echo "기본 설치는 완료됐습니다. 진단에서 발견한 항목을 확인하세요." >&2
+    result=1
+  fi
+  exit "$result"
+elif [[ "$MODE" == global ]]; then
+  echo "Run make doctor to check required hook registration; run make install in a terminal to merge missing hooks."
 fi

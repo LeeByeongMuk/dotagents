@@ -69,7 +69,7 @@ finish_removal() {
   fi
   unlink "$manifest"
   remove_empty_state_dir="${manifest%/*}"
-  echo "User-owned settings seeds and shared directories were preserved; remove the hook registration manually if no longer needed."
+  echo "User-owned settings and shared directories were preserved. Review any remaining hook registrations."
 }
 
 if [[ "$MODE" == global && -f "$manifest" && ! -L "$manifest" ]] &&
@@ -84,7 +84,14 @@ if [[ "$MODE" == global && -f "$manifest" && ! -L "$manifest" ]] &&
 fi
 read_install_layout "$manifest" "$target_root" "$MODE" uninstall || fail "invalid installation metadata; restore it before removal"
 if [[ "$recorded_layout" == managed ]]; then
-  read_install_exclusions "$manifest" "$target_root" >/dev/null || fail "review the exclusion record before removal"
+  recorded_exclusions="$(read_install_exclusions "$manifest" "$target_root")" || fail "review the exclusion record before removal"
+  if [[ -n "$recorded_choices" ]]; then
+    fixed="$(fixed_install_entries global "$REPO_ROOT/agents")"
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+      echo "사용자 파일 복원 계획"
+      install_choices preview-remove "$recorded_choices" "$recorded_exclusions" "$recorded_entries"
+    fi
+  fi
 fi
 if [[ -f "$manifest" ]]; then
   previous_repo=""
@@ -131,8 +138,7 @@ retry_backup() {
     echo "Would restore backup: $backup -> $target"
     return 0
   fi
-  finish_file_operation mv -n "$backup" "$target" || return 1
-  [[ ! -e "$backup" && ! -L "$backup" ]] || return 1
+  move_to_empty_target "$backup" "$target" || return 1
   echo "Restored backup: $target"
 }
 
@@ -159,14 +165,42 @@ stop_status=0
 trap 'stop_status=129' HUP
 trap 'stop_status=130' INT
 trap 'stop_status=143' TERM
+# Settle user files before retiring the hook implementation. A user-replaced
+# link can remain in the ledger indefinitely and must not keep hooks active.
+if [[ -n "$recorded_choices" ]]; then
+  released="$(install_choices remove "$recorded_choices" "$recorded_exclusions" "$recorded_entries")"
+  if [[ "$released" != "$recorded_choices" ]]; then
+    next_metadata="$(mktemp "${metadata}.remaining.XXXXXX")"
+    printf 'version\t2\nlayout\tmanaged\nagents\t%s\ntarget_root\t%s\nchoices\t%s\n' \
+      "$recorded_agents" "$target_root" "$released" > "$next_metadata"
+    finish_file_operation mv "$next_metadata" "$metadata"
+  fi
+fi
 remaining="$(mktemp "${manifest}.remaining.XXXXXX")"
 if [[ "$recorded_layout" == managed ]]; then
   printf '%s\n' "$MANAGED_LEDGER_HEADER" > "$remaining"
 fi
 # Recreate the owned link for retry, or explicitly record the missing link.
 remove_link() {
-  local target="$1" source="$2" backup="$3"
-  finish_file_operation unlink "$target" || return 1
+  local target="$1" source="$2" backup="$3" stage
+  if [[ "$recorded_layout" == managed ]]; then
+    # Claim the link before discarding it. If a writer won the race, keep
+    # their file and retain this ledger row for diagnosis or retry.
+    stage="$(mktemp -d "${target%/*}/.dotagents-remove.XXXXXX")" || return 1
+    if ! finish_file_operation mv "$target" "$stage/link" ||
+       [[ ! -L "$stage/link" || "$(install_link_destination "$stage/link")" != "$source" ]] ||
+       ! finish_file_operation unlink "$stage/link"; then
+      if [[ ! -e "$target" && ! -L "$target" ]]; then
+        move_to_empty_target "$stage/link" "$target" || true
+      fi
+      rmdir "$stage" 2>/dev/null || echo "Recovery files kept in: $stage" >&2
+      echo "error: could not safely remove link: $target" >&2
+      return 1
+    fi
+    rmdir "$stage" || echo "Could not remove empty staging directory: $stage" >&2
+  else
+    finish_file_operation unlink "$target" || return 1
+  fi
   if [[ "$backup" == "-" || ( ! -e "$backup" && ! -L "$backup" ) ]]; then
     return 0
   fi

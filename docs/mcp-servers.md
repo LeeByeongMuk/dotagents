@@ -6,6 +6,8 @@
 
 한 프로젝트에만 필요한 서버는 여기에 선언하지 않고 그 프로젝트의 `.mcp.json`에 둔다. 이 명령은 프로젝트 파일을 만들거나 읽지 않는다. 같은 이름의 서버가 프로젝트와 사용자 범위에 함께 있으면 Claude Code는 프로젝트 쪽 정의 전체를 사용한다. [범위와 우선순위](https://code.claude.com/docs/en/mcp#scope-hierarchy-and-precedence)
 
+`make configure`에서 Claude Code와 [추가 기능](install.md#추가-기능)의 MCP를 선택해도 같은 동기화 명령을 사용한다. 서버별 포함 여부를 고르고 변경 계획에 동의하면 `--apply`로 적용한다.
+
 ## 선언
 
 ```toml

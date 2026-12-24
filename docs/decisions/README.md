@@ -14,3 +14,4 @@
 | [0006](0006-global-mcp-servers.md) | 전역 MCP 서버의 선언과 적용 |
 | [0007](0007-existing-global-config.md) | 기존 전역 설정의 유지·교체 선택 |
 | [0008](0008-managed-only-global-install.md) | 전역 설치를 managed로 통일 |
+| [0009](0009-interactive-install.md) | 대화형 전역 설치와 사용자 파일의 복구 범위 |
