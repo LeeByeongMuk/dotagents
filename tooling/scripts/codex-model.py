@@ -13,11 +13,16 @@ import re
 import tomllib
 
 CONFIG = Path(__file__).resolve().parents[2] / "agents/adapters/codex/models.toml"
-MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
-EFFORTS = ("none", "low", "medium", "high", "xhigh", "max", "ultra")
+MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*(?:[/:][A-Za-z0-9][A-Za-z0-9_.-]*)*")
+ASTRA_EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
+MODEL_EFFORTS = {
+    "gpt-6.2-astra": ASTRA_EFFORTS,
+    "gpt-6.3-astra": (*ASTRA_EFFORTS, "persistent"),
+}
+EFFORTS = ("none", *ASTRA_EFFORTS, "persistent")
 
 
-def load_models():
+def load_options(selected):
     with CONFIG.open("rb") as source:
         data = tomllib.load(source)
     if data.keys() != {"models"} or not isinstance(data["models"], dict):
@@ -27,12 +32,14 @@ def load_models():
             raise ValueError("expected a table per model ID")
         if options.keys() - {"effort", "guidance"}:
             raise ValueError(f"{model}: only effort and guidance are supported")
-        if "effort" in options and options["effort"] not in EFFORTS:
-            raise ValueError(f"{model}: invalid effort")
         guidance = options.get("guidance", "")
         if not isinstance(guidance, str) or "\0" in guidance:
             raise ValueError(f"{model}: expected guidance text without NUL")
-    return data["models"]
+    options = data["models"].get(selected, {})
+    allowed = MODEL_EFFORTS.get(selected, EFFORTS)
+    if "effort" in options and options["effort"] not in allowed:
+        raise ValueError(f"{selected}: invalid effort (choose from {', '.join(allowed)})")
+    return options
 
 
 def main():
@@ -46,7 +53,7 @@ def main():
     if args.prompt is not None and not args.prompt.strip():
         parser.error("expected a nonempty prompt")
     try:
-        options = load_models().get(args.model, {})
+        options = load_options(args.model)
     except (ValueError, OSError) as exc:
         parser.error(f"{CONFIG.name}: {exc}")
 

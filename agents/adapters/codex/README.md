@@ -42,6 +42,10 @@ python3 tooling/scripts/codex-model.py --model gpt-6.3-astra --run --prompt "현
 | `effort` | 해당 세션에서 요청할 추론 수준입니다. 키를 지우면 기존 설정을 따릅니다. 실제 지원 여부는 CLI에서 확인하세요. |
 | `guidance` | 첫 요청 앞에 붙이는 안내입니다. 내용이 있으면 실행할 때 `--prompt`가 필요합니다. 빈 문자열로 두거나 키를 지우면 생략합니다. |
 
+모델 ID는 영문·숫자로 시작하고 `_`, `.`, `-`를 포함할 수 있습니다. `provider/model`이나 `name:tag`처럼 `/`와 `:`로 구분한 각 부분에도 같은 규칙을 적용합니다. 요청이 `--help`처럼 옵션과 같은 단어 하나라면 `--prompt=--help`로 전달하세요.
+
+Astra 6.2와 6.3의 공통 추론 수준은 `low`, `medium`, `high`, `xhigh`, `max`, `ultra`입니다. 6.3에서는 `persistent`도 요청할 수 있습니다. 런처는 선택한 모델의 추론 수준만 검사합니다. 다른 모델의 지원 범위는 사용 중인 CLI의 `codex debug models`에서 확인하세요.
+
 두 Astra 모델은 [검토 지침 비교](../../../docs/evals/product-development-workflow-model-behavior.md#2026-12-23-astra-검토-지침-비교)와 같은 `high`로 시작합니다. 특정 모델에만 필요한 안내가 확인되면 해당 항목의 `guidance`만 수정하세요. 미리보기는 요청 본문을 출력하지 않습니다. 설정과 명령행에는 비밀 정보를 넣지 마세요.
 
 이 설정은 스크립트로 시작한 세션에만 적용됩니다. 일반 `codex` 실행이나 대화 중 모델 전환에는 자동 적용되지 않습니다. 홈 설정과 공통 지침 파일을 수정하지 않으며 기존 승인·샌드박스 설정을 유지합니다.

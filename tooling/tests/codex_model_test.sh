@@ -58,13 +58,30 @@ with tempfile.TemporaryDirectory() as tmp:
         "--model", new, "-c", 'model_reasoning_effort="medium"', "--", prompt]
     assert invoke() == dict(model=None, effort=None, guidance="")
     assert invoke("--run") == []
-    for unknown in (old + "-other", old.upper()):
+    for unknown in (old + "-other", old.upper(), "provider/model", "local/name:tag-1.0"):
         assert invoke("--model", unknown) == dict(model=unknown, effort=None, guidance="")
         assert invoke("--run", "--model", unknown) == ["--model", unknown]
 
     invoke("--run", "--model", old, reject=True)
     invoke("--run", "--model", old, "--prompt", "  ", reject=True)
     invoke("--run", "--model=--help", reject=True)
+    for bad in ("", "/missing", "invalid/", "bad//model", "bad/../model", "model:", "two words", "x\n"):
+        invoke("--model", bad, reject=True)
+    assert invoke("--run", "--prompt=--help") == ["--", "--help"]
+
+    config.write_text(f'[models."{old}"]\neffort = "persistent"\n'
+                      f'[models."{new}"]\neffort = "persistent"\n')
+    invoke("--model", old, reject=True)
+    assert invoke("--model", new)["effort"] == "persistent"
+    assert invoke("--run", "--model", new) == [
+        "--model", new, "-c", 'model_reasoning_effort="persistent"']
+    assert invoke("--run") == []
+    config.write_text(f'[models."{old}"]\neffort = "max"\n[models."{new}"]\neffort = "none"\n')
+    assert invoke("--model", old)["effort"] == "max"
+    invoke("--run", "--model", new, reject=True)
+    config.write_text('[models."provider/name:tag"]\neffort = "none"\n')
+    assert invoke("--run", "--model", "provider/name:tag") == [
+        "--model", "provider/name:tag", "-c", 'model_reasoning_effort="none"']
     for invalid in ('effort = "unknown"', 'sandbox_mode = "read-only"', 'guidance = 0', "[broken"):
         config.write_text(f'[models."{new}"]\n{invalid}\n')
         invoke("--run", "--model", new, "--prompt", prompt, reject=True)
