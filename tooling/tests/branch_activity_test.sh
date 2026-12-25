@@ -79,6 +79,13 @@ with tempfile.TemporaryDirectory() as tmp:
     inspect("HEAD", code=2, since=end)
     (repo / "nested").mkdir()
     inspect("HEAD", code=2, root=repo / "nested")
+    # Neither a replacement ref nor a legacy graft is part of the requested history.
+    git("update-ref", "refs/replace/" + merge, root)
+    graft = repo / ".git/info/grafts"
+    graft.parent.mkdir(exist_ok=True)
+    graft.write_text(merge + "\n")
+    assert inspect(main)["commits"] == [dict(row, refs=[main]) for row in result["commits"]]
+    assert graft.read_text() == merge + "\n"
     (repo / ".git/shallow").write_text(merge + "\n")
     short = inspect(main, code=1)
     assert short["status"] == "partial" and short["shallow"] and short["uniqueCommits"] == 1
