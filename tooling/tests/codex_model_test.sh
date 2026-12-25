@@ -43,6 +43,7 @@ with tempfile.TemporaryDirectory() as tmp:
             return log.read_bytes().decode().split("\0")[:-1]
 
     shipped = tomllib.loads(config.read_text())["models"]
+    assert invoke("--check") == {"checked": len(shipped)}
     for model in (old, new):
         entry = shipped[model]
         assert invoke("--model", model) == dict(model=model, effort=entry.get("effort"),
@@ -68,9 +69,13 @@ with tempfile.TemporaryDirectory() as tmp:
     for bad in ("", "/missing", "invalid/", "bad//model", "bad/../model", "model:", "two words", "x\n"):
         invoke("--model", bad, reject=True)
     assert invoke("--run", "--prompt=--help") == ["--", "--help"]
+    for args in (("--run",), ("--model", new), ("--prompt", prompt)):
+        invoke("--check", *args, reject=True)
+    assert invoke("--check") == {"checked": 2}
 
     config.write_text(f'[models."{old}"]\neffort = "persistent"\n'
                       f'[models."{new}"]\neffort = "persistent"\n')
+    invoke("--check", reject=True)
     invoke("--model", old, reject=True)
     assert invoke("--model", new)["effort"] == "persistent"
     assert invoke("--run", "--model", new) == [
@@ -79,11 +84,23 @@ with tempfile.TemporaryDirectory() as tmp:
     config.write_text(f'[models."{old}"]\neffort = "max"\n[models."{new}"]\neffort = "none"\n')
     assert invoke("--model", old)["effort"] == "max"
     invoke("--run", "--model", new, reject=True)
+    for model in ("gpt-6.2-sol", "gpt-6.1-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"):
+        config.write_text(f'[models."{model}"]\neffort = "persistent"\n')
+        invoke("--run", "--model", model, reject=True)
+        invoke("--check", reject=True)
+        assert invoke("--model", new)["effort"] is None
+        config.write_text(f'[models."{model}"]\neffort = "ultra"\n')
+        if model == "gpt-5.6-luna":
+            invoke("--model", model, reject=True)
+            config.write_text(f'[models."{model}"]\neffort = "max"\n')
+        assert invoke("--check") == {"checked": 1}
     config.write_text('[models."provider/name:tag"]\neffort = "none"\n')
     assert invoke("--run", "--model", "provider/name:tag") == [
         "--model", "provider/name:tag", "-c", 'model_reasoning_effort="none"']
+    assert invoke("--check") == {"checked": 1}
     for invalid in ('effort = "unknown"', 'sandbox_mode = "read-only"', 'guidance = 0', "[broken"):
         config.write_text(f'[models."{new}"]\n{invalid}\n')
         invoke("--run", "--model", new, "--prompt", prompt, reject=True)
+        invoke("--check", reject=True)
     assert not list(home.iterdir())
 PY

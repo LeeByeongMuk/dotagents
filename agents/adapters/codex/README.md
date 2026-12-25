@@ -44,7 +44,13 @@ python3 tooling/scripts/codex-model.py --model gpt-6.3-astra --run --prompt "현
 
 모델 ID는 영문·숫자로 시작하고 `_`, `.`, `-`를 포함할 수 있습니다. `provider/model`이나 `name:tag`처럼 `/`와 `:`로 구분한 각 부분에도 같은 규칙을 적용합니다. 요청이 `--help`처럼 옵션과 같은 단어 하나라면 `--prompt=--help`로 전달하세요.
 
-Astra 6.2와 6.3의 공통 추론 수준은 `low`, `medium`, `high`, `xhigh`, `max`, `ultra`입니다. 6.3에서는 `persistent`도 요청할 수 있습니다. 런처는 선택한 모델의 추론 수준만 검사합니다. 다른 모델의 지원 범위는 사용 중인 CLI의 `codex debug models`에서 확인하세요.
+미리보기와 실행에서는 선택한 모델의 추론 수준만 검사합니다. 설정 파일 전체를 점검하려면 아래 명령을 단독으로 실행하세요. Codex를 호출하지 않고 검사한 항목 수만 출력합니다. 잘못된 값이 있으면 해당 모델과 허용값을 알려 줍니다.
+
+```sh
+python3 tooling/scripts/codex-model.py --check
+```
+
+런처는 [저장소에서 사용하는 모델별 허용값](../../../tooling/scripts/codex-model.py)을 정확한 ID로 대조합니다. 예를 들어 Astra 6.2와 6.3에서 `low`, `medium`, `high`, `xhigh`, `max`, `ultra`를 선택할 수 있고 두 모델 중 6.3에서만 `persistent`를 요청할 수 있습니다. 목록에 없는 모델은 추론 수준의 이름만 검사하므로 사용 중인 CLI의 `codex debug models`로 실제 지원 범위를 확인하세요.
 
 두 Astra 모델은 [검토 지침 비교](../../../docs/evals/product-development-workflow-model-behavior.md#2026-12-23-astra-검토-지침-비교)와 같은 `high`로 시작합니다. 특정 모델에만 필요한 안내가 확인되면 해당 항목의 `guidance`만 수정하세요. 미리보기는 요청 본문을 출력하지 않습니다. 설정과 명령행에는 비밀 정보를 넣지 마세요.
 

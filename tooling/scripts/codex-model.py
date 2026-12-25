@@ -14,15 +14,23 @@ import tomllib
 
 CONFIG = Path(__file__).resolve().parents[2] / "agents/adapters/codex/models.toml"
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*(?:[/:][A-Za-z0-9][A-Za-z0-9_.-]*)*")
-ASTRA_EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra")
+BASE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+ULTRA_EFFORTS = (*BASE_EFFORTS, "ultra")
+# Match exact IDs from the adapter and evaluation fixtures. A provider alias
+# or a future release may have different capabilities even within a family.
 MODEL_EFFORTS = {
-    "gpt-6.2-astra": ASTRA_EFFORTS,
-    "gpt-6.3-astra": (*ASTRA_EFFORTS, "persistent"),
+    "gpt-5.6-luna": BASE_EFFORTS,
+    "gpt-5.6-terra": ULTRA_EFFORTS,
+    "gpt-5.6-sol": ULTRA_EFFORTS,
+    "gpt-6.1-sol": ULTRA_EFFORTS,
+    "gpt-6.2-sol": ULTRA_EFFORTS,
+    "gpt-6.2-astra": ULTRA_EFFORTS,
+    "gpt-6.3-astra": (*ULTRA_EFFORTS, "persistent"),
 }
-EFFORTS = ("none", *ASTRA_EFFORTS, "persistent")
+EFFORTS = ("none", *ULTRA_EFFORTS, "persistent")
 
 
-def load_options(selected):
+def load_models():
     with CONFIG.open("rb") as source:
         data = tomllib.load(source)
     if data.keys() != {"models"} or not isinstance(data["models"], dict):
@@ -35,11 +43,13 @@ def load_options(selected):
         guidance = options.get("guidance", "")
         if not isinstance(guidance, str) or "\0" in guidance:
             raise ValueError(f"{model}: expected guidance text without NUL")
-    options = data["models"].get(selected, {})
-    allowed = MODEL_EFFORTS.get(selected, EFFORTS)
+    return data["models"]
+
+
+def validate_effort(model, options):
+    allowed = MODEL_EFFORTS.get(model, EFFORTS)
     if "effort" in options and options["effort"] not in allowed:
-        raise ValueError(f"{selected}: invalid effort (choose from {', '.join(allowed)})")
-    return options
+        raise ValueError(f"{model}: invalid effort (choose from {', '.join(allowed)})")
 
 
 def main():
@@ -47,13 +57,23 @@ def main():
     parser.add_argument("--model", help="exact model ID (default: inherit Codex settings)")
     parser.add_argument("--prompt", help="initial user request, omitted from the preview")
     parser.add_argument("--run", action="store_true", help="start Codex instead of previewing")
+    parser.add_argument("--check", action="store_true", help="validate all profiles offline without printing guidance")
     args = parser.parse_args()
+    if args.check and (args.run or args.model is not None or args.prompt is not None):
+        parser.error("--check cannot be combined with --run, --model or --prompt")
     if args.model is not None and not MODEL_ID.fullmatch(args.model):
         parser.error("invalid model ID")
     if args.prompt is not None and not args.prompt.strip():
         parser.error("expected a nonempty prompt")
     try:
-        options = load_options(args.model)
+        models = load_models()
+        if args.check:
+            for model, options in models.items():
+                validate_effort(model, options)
+            print(json.dumps({"checked": len(models)}))
+            return
+        options = models.get(args.model, {})
+        validate_effort(args.model, options)
     except (ValueError, OSError) as exc:
         parser.error(f"{CONFIG.name}: {exc}")
 
