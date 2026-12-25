@@ -44,6 +44,8 @@ required=(
   agents/skills/owned/usage-guide/scripts/inline_assets.py
   agents/skills/owned/repo-activity-review/SKILL.md
   agents/skills/owned/repo-activity-review/references/recurring.md
+  agents/skills/owned/repo-activity-review/scripts/branch_activity.py
+  tooling/tests/branch_activity_test.sh
   agents/skills/owned/repo-activity-review/agents/openai.yaml
   agents/profiles/README.md
   agents/integrations/README.md
