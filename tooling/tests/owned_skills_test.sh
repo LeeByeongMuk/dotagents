@@ -68,7 +68,7 @@ done
 run_doctor || fail 'doctor rejected the new skill installed from another checkout'
 grep -Fq 'ok: Claude skill link (fixture-added)' "$TEST_ROOT/output" || fail 'doctor ignored installed checkout skill'
 
-# The caller has five owned skills, the installed checkout has six. The ledger
+# The installed checkout has one more owned skill than the caller. The ledger
 # records installed paths, and the declared skill set can already have changed.
 echo 'scenario: declared but uninstalled skills and missing installed links are diagnosed from the recorded checkout'
 add_skill fixture-uninstalled

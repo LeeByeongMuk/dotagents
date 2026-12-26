@@ -1,0 +1,4 @@
+interface:
+  display_name: "Reproduce Finding"
+  short_description: "Check a review finding against a control on both revisions"
+  default_prompt: "Use $reproduce-finding to compare this review finding with a control case and summarize the evidence from this repository."
