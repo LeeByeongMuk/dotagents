@@ -23,6 +23,18 @@ description: 지정한 로컬 또는 GitHub 저장소의 활동을 실제 변경
 
 `git status --short`, 현재 브랜치, 지정 ref의 전체 HEAD SHA를 확인하고 기간 내 로그에서 관련 diff와 코드를 읽는다. 예를 들어 `git log --format='%H %cI %s' <ref>`, `git show <SHA> -- <관련 경로>`를 활용한다. 기간 조회의 경계는 committer timestamp로 `[시작, 종료)`에 다시 맞추고, 다른 시각 기준을 요청받았다면 이를 명시한다.
 
+여러 브랜치에 걸친 활동은 [로컬 커밋 수집기](scripts/branch_activity.py)로 먼저 대조할 수 있다. 아래는 스킬 폴더에서 실행하는 예시다. 대상 저장소와 요청받은 ref만 지정한다. Python 3.11 이상이 필요하다.
+
+```sh
+python3 -IB scripts/branch_activity.py --repo /path/to/repo \
+  --start 2026-01-01T00:00:00+09:00 --end 2026-01-02T00:00:00+09:00 \
+  HEAD refs/heads/feature refs/remotes/origin/main
+```
+
+- `heads`는 조회한 ref와 전체 SHA다. 원격 추적 ref는 로컬에 저장된 시점의 기록이다. 로컬 대체 객체와 `info/grafts`가 지정한 부모 관계는 무시하고 원래 커밋 이력을 읽는다. `commits`의 각 SHA는 한 번만 나오며 그 커밋을 포함한 ref가 `refs`에 있다. `refEntries`는 브랜치별 합계, `uniqueCommits`는 병합을 포함한 고유 SHA 수다. 작성자 필터는 적용하지 않는다.
+- `complete`(종료 0), `partial`(1), `failed` 또는 실행 오류(2)를 구분한다. `unresolvedRefs`나 얕은 복제 표시인 `shallow`를 확인한다. 이력이 끊겨 병합 여부가 불확실하면 `merge`는 `null`이다. 부분 수집 결과를 전체 수치로 쓰지 않는다.
+- 출력에는 제목·본문이나 작성자 정보가 없다. 선택한 SHA의 diff와 관련 검증을 검토해 보고할 변경을 고른다. 같은 작업을 다른 SHA로 적용한 경우와 PR·병합은 아래 귀속 기준으로 다시 묶는다.
+
 미커밋 변경은 기본 수집에서 제외하고 존재만 알린다. 포함 요청이 있으면 커밋된 활동과 구별한다. 원격을 동기화하지 않은 자료는 현재 로컬 checkout 기준이라고 쓴다. 수집을 위해 checkout·pull·stash·reset·작업 트리 정리를 하지 않는다.
 
 ### GitHub
