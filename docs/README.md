@@ -16,6 +16,7 @@
 | 외부 스킬 설치·갱신·제거 | [외부 스킬 관리](external-skills.md) |
 | 전역 MCP 서버 적용·점검·제거 | [전역 MCP 서버 관리](mcp-servers.md) |
 | 셸·Git 설정 조각 적용 | [개발 환경 프로필](../environment/README.md) |
+| Codex·Claude Code의 모델 선택과 장기 작업 위임 | [작업별 모델과 effort](../agents/README.md#작업별-모델과-effort) |
 | Codex 모델·권한·프로필 설정 | [Codex 설정](../agents/adapters/codex/README.md) |
 | Claude Code 설정 예제와 새 모델에 이어지는 기본값 | [Claude Code 설정](../agents/adapters/claude/README.md) |
 

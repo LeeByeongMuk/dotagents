@@ -30,8 +30,55 @@ done
 # The committed output must match what the current sources produce.
 "$BUILD" --check >/dev/null || fail "committed dist output is stale; run make build"
 
+# Role preferences belong to the current host, even though the selection
+# rules and the project checks apply across hosts.
+codex="$REPO_ROOT/dist/codex/AGENTS.md"
+claude="$REPO_ROOT/dist/claude/CLAUDE.md"
+gemini="$REPO_ROOT/dist/gemini/GEMINI.md"
+check_choice() {
+  local file="$1" host="$2" role="$3" choice="$4"
+  # Match the role column in the host table. A second, contradictory row
+  # must fail even if the expected choice appears elsewhere in the file.
+  awk -F '[|]' -v host="$host" -v role="$role" -v choice="$choice" '
+    $0 == "## " host " 작업별 모델과 effort" { headings++; section = 1; next }
+    section && /^\|/ {
+      table = 1
+      if (index($2, role)) {
+        matches++
+        if (NF == 5 && ($3 "|" $4) == (" " choice " ")) correct++
+      }
+      next
+    }
+    table || /^#/ { section = 0 }
+    END { exit !(headings == 1 && matches == 1 && correct == 1) }
+  ' "$file" || fail "expected one $host choice for $role: $choice"
+}
+check_role() {
+  check_choice "$codex" "Codex" "$1" "$2"
+  check_choice "$claude" "Claude Code" "$1" "$3"
+}
+check_role '오탈자' 'Sol | `medium`' '`sonnet` | `medium`'
+check_role '기능 구현' 'Sol | `high`' '`sonnet` | `high`'
+check_role '디버깅' 'Astra | `max`' '`opus` | `max`'
+check_role '고위험' 'Astra | `max`' '`opus` | `max`'
+check_role '대규모 분석' 'Astra | `ultra`' '`opus` | `max`'
+check_role '최종 결과만' 'Astra | Persistent' '`opus` | `max` + `/goal`'
+grep -Fq '`/goal`' "$codex" || fail "missing CLI goal option"
+check_choice "$claude" 'Claude Code' '최고난도 회귀 분석' '`fable` | `max`'
+check_choice "$claude" 'Claude Code' '최고난도 장기 작업' '`fable` | `max` + `/goal`'
+
+if grep -Eiq '^\|.*(gpt-[0-9]|claude-(sonnet|opus|fable)-[0-9])' "$codex" "$claude"; then
+  fail "task preferences must not pin a model version"
+fi
+if grep -Eiq '(sonnet|opus|fable)' "$codex" "$gemini" ||
+   grep -Eiq '(^|[^a-z])(sol|astra|ultra|persistent)([^a-z]|$)' "$claude" "$gemini" ||
+   grep -Fq '/goal' "$gemini"; then
+  fail "model preferences leaked into a different host"
+fi
+
 # Every rule file must reach every host, so no host silently loses a rule.
 for out in "${outputs[@]}"; do
+  grep -Fxq '### 장기 작업 위임' "$REPO_ROOT/$out" || fail "missing delegation guidance in $out"
   for rule in "$REPO_ROOT"/agents/rules/*.md; do
     marker="$(sed -n '3p' "$rule")"
     [[ -n "$marker" ]] || fail "rule file has an empty third line: $rule"
