@@ -121,6 +121,8 @@ BRIEF                    MODEL FIT(요청 시)             EXECUTE              
 
 ### Model Fit
 
+여러 단계의 계획과 장기 위임에는 [호스트별 모델과 실행 모드 기준](../../agents/README.md#작업별-모델과-effort)을 적용한다. 이 선호만으로 Model Fit을 실행하지 않는다.
+
 사용자가 모델 선택이나 비교를 요청할 때만 Brief 이후 `references/model-fit.md`로 실행 모델을 권고한다. 후보 정보, 판단 순서, 결과 기록은 그 참조가 원본이다. 권고는 전환 권한이 아니며 수용 조건·테스트·빌드 증거를 대체하지 않는다.
 
 발동 조건을 사용자 요청으로 좁힌 근거는 ADR 0005에 있다.
@@ -181,7 +183,7 @@ Codex와 Claude Code에 같은 내부 도구 순서를 강제하지 않는다. �
 
 - [OpenAI Models](https://developers.openai.com/api/docs/models)
 - [Anthropic Choosing the right model](https://platform.claude.com/docs/en/about-claude/models/choosing-a-model)
-- [OpenAI GPT-5.6 model guidance](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-5.6#prompting-best-practices)
+- [OpenAI GPT-6.3 Astra prompting guidance](https://developers.openai.com/api/docs/guides/latest-model/gpt-6.3-astra.md#prompting-best-practices)
 - [Anthropic Claude Opus 5 prompting](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5)
 - [Anthropic Claude prompting best practices](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)
 - [Claude Code subagent context](https://code.claude.com/docs/en/sub-agents#what-loads-at-startup)

@@ -6,6 +6,15 @@
       "Read(./.env.*)"
     ]
   },
+  "modelSettings": {
+    "opus": {
+      "effortLevel": "xhigh",
+      "autoCompactWindow": 1000000
+    },
+    "fable": {
+      "effortLevel": "xhigh"
+    }
+  },
   "hooks": {
     "PreToolUse": [
       {
