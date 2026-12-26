@@ -30,51 +30,79 @@ done
 # The committed output must match what the current sources produce.
 "$BUILD" --check >/dev/null || fail "committed dist output is stale; run make build"
 
-# Role preferences belong to the current host, even though the selection
-# rules and the project checks apply across hosts.
-codex="$REPO_ROOT/dist/codex/AGENTS.md"
-claude="$REPO_ROOT/dist/claude/CLAUDE.md"
-gemini="$REPO_ROOT/dist/gemini/GEMINI.md"
-check_choice() {
-  local file="$1" host="$2" role="$3" choice="$4"
-  # Match the role column in the host table. A second, contradictory row
-  # must fail even if the expected choice appears elsewhere in the file.
-  awk -F '[|]' -v host="$host" -v role="$role" -v choice="$choice" '
-    $0 == "## " host " 작업별 모델과 effort" { headings++; section = 1; next }
-    section && /^\|/ {
-      table = 1
-      if (index($2, role)) {
-        matches++
-        if (NF == 5 && ($3 "|" $4) == (" " choice " ")) correct++
-      }
-      next
-    }
-    table || /^#/ { section = 0 }
-    END { exit !(headings == 1 && matches == 1 && correct == 1) }
-  ' "$file" || fail "expected one $host choice for $role: $choice"
-}
-check_role() {
-  check_choice "$codex" "Codex" "$1" "$2"
-  check_choice "$claude" "Claude Code" "$1" "$3"
-}
-check_role '오탈자' 'Sol | `medium`' '`sonnet` | `medium`'
-check_role '기능 구현' 'Sol | `high`' '`sonnet` | `high`'
-check_role '디버깅' 'Astra | `max`' '`opus` | `max`'
-check_role '고위험' 'Astra | `max`' '`opus` | `max`'
-check_role '대규모 분석' 'Astra | `ultra`' '`opus` | `max`'
-check_role '최종 결과만' 'Astra | Persistent' '`opus` | `max` + `/goal`'
-grep -Fq '`/goal`' "$codex" || fail "missing CLI goal option"
-check_choice "$claude" 'Claude Code' '최고난도 회귀 분석' '`fable` | `max`'
-check_choice "$claude" 'Claude Code' '최고난도 장기 작업' '`fable` | `max` + `/goal`'
+# Check the host's role table, not model-like words in unrelated prose.
+python3 -B - "$REPO_ROOT/dist" <<'PY'
+from pathlib import Path
+import re
+import sys
 
-if grep -Eiq '^\|.*(gpt-[0-9]|claude-(sonnet|opus|fable)-[0-9])' "$codex" "$claude"; then
-  fail "task preferences must not pin a model version"
-fi
-if grep -Eiq '(sonnet|opus|fable)' "$codex" "$gemini" ||
-   grep -Eiq '(^|[^a-z])(sol|astra|ultra|persistent)([^a-z]|$)' "$claude" "$gemini" ||
-   grep -Fq '/goal' "$gemini"; then
-  fail "model preferences leaked into a different host"
-fi
+dist = Path(sys.argv[1])
+hosts = {"Codex": "codex/AGENTS.md", "Claude Code": "claude/CLAUDE.md", "Gemini": "gemini/GEMINI.md"}
+# Columns follow the host order above. Only Claude has the last two roles.
+choices = {
+    "오탈자": ("Sol | `medium`", "`sonnet` | `medium`", "속도 우선 | `low`"),
+    "기능 구현": ("Sol | `high`", "`sonnet` | `high`", "기본 모델 | `medium`"),
+    "디버깅": ("Astra | `max`", "`opus` | `max`", "추론 우선 | `high`"),
+    "고위험": ("Astra | `max`", "`opus` | `max`", "추론 우선 | `high`"),
+    "대규모 분석": ("Astra | `ultra`", "`opus` | `max`", "추론 우선 | `high`"),
+    "최종 결과만": ("Astra | Persistent", "`opus` | `max` + `/goal`", "추론 우선 | `high`"),
+    "최고난도 회귀 분석": (None, "`fable` | `max`", None),
+    "최고난도 장기 작업": (None, "`fable` | `max` + `/goal`", None),
+}
+models = {s.split(" | ")[0].strip("`").lower() for row in choices.values() for s in row if s}
+efforts = {"low", "medium", "high", "xhigh", "max", "ultra", "persistent"}
+
+
+def check(host, text):
+    column = list(hosts).index(host)
+    expected = {role: row[column] for role, row in choices.items() if row[column]}
+    lines = [line.strip() for line in text.splitlines()]
+    headings = [i for i, line in enumerate(lines) if re.fullmatch(r"#+ .+ 작업별 모델과 effort", line)]
+    assert len(headings) == 1 and lines[headings[0]] == f"## {host} 작업별 모델과 effort", host
+    start = headings[0] + 1
+    while start < len(lines) and not lines[start]:
+        start += 1
+    end = start
+    while end < len(lines) and lines[end].startswith("|"):
+        end += 1
+    table = lines[start:end]
+    assert len(table) == len(expected) + 2 and table[0].startswith("| 작업 또는 역할 |"), host
+    assert table[1] == "| --- | --- | --- |", host
+    for line in table[2:]:
+        cells = [s.strip() for s in line.split("|")]
+        assert len(cells) == 5 and not cells[-1], line
+        roles = [role for role in expected if role in cells[1]]
+        assert len(roles) == 1, line
+        choice = expected.pop(roles[0])
+        assert " | ".join(cells[2:4]) == choice, line
+    assert not expected, (host, expected)
+    if host == "Codex":
+        assert "`/goal`" in text, "missing CLI goal option"
+
+    # Catch extra preference rows copied outside the table, including pinned IDs.
+    for line in lines[:start] + lines[end:]:
+        if not line.startswith("|"):
+            continue
+        cells = [s.strip().lower() for s in line.strip("|").split("|")]
+        if len(cells) == 3 and cells[2].split(" + ")[0].strip("`") in efforts:
+            model = cells[1].strip("`")
+            assert model not in models and not model.startswith(("gpt-", "claude-")), line
+
+
+for host, file in hosts.items():
+    text = (dist / file).read_text()
+    check(host, text)
+    check(host, text + "\nAn octopus, a persistent volume and /goal.\n| docs | octopus | medium |\n")
+    first = choices["오탈자"][list(hosts).index(host)]
+    for broken in (text.replace(first, "gpt-6.3-astra | `max`", 1),
+                   text + "\n| 조회 | Sol | `medium` |\n",
+                   text + "\n## Claude Code 작업별 모델과 effort\n"):
+        try:
+            check(host, broken)
+        except AssertionError:
+            continue
+        sys.exit(f"test failed: accepted an invalid {host} preference table")
+PY
 
 # Every rule file must reach every host, so no host silently loses a rule.
 for out in "${outputs[@]}"; do

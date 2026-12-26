@@ -1,4 +1,13 @@
 # Optional overrides for tooling/scripts/codex-model.py only.
+# Task choices are used only with --task. Keep exact IDs out of the host guidance.
+[tasks]
+quick     = { model = "gpt-6.2-sol",   effort = "medium" }
+standard  = { model = "gpt-6.2-sol",   effort = "high" }
+complex   = { model = "gpt-6.3-astra", effort = "max" }
+review    = { model = "gpt-6.3-astra", effort = "max" }
+parallel  = { model = "gpt-6.3-astra", effort = "ultra" }
+delegated = { model = "gpt-6.3-astra", effort = "persistent" }
+
 # Omit effort to inherit Codex settings. Guidance accompanies the first prompt.
 [models."gpt-6.2-astra"]
 effort = "high"

@@ -17,4 +17,6 @@ Codex의 승인·샌드박스·모델 설정은 `config.toml`에서 별도로 �
 | 독립적으로 나눌 수 있는 대규모 분석·리팩터링·검토 | Astra | `ultra` |
 | 최종 결과만 검토하는 장기 작업 | Astra | Persistent |
 
-Sol과 Astra는 계열명이다. `ultra`는 병렬 위임이 허용된 경우에만 쓴다. 데스크톱 앱에서 Persistent가 활성화되면 effort가 고정된다. CLI에서는 `/model`로 실제 모델 ID와 지원 수준을 확인하고 장기 작업에는 `/goal`로 완료 조건을 지정한다.
+Sol과 Astra는 계열명이다. `ultra`는 독립 작업의 병렬 위임이 허용된 경우에만 쓴다. Persistent는 주 세션의 실행 모드다. 허용된 하위 작업은 지원하는 모델 ID와 effort를 함께 지정해 불필요한 Persistent 상속을 피한다.
+
+데스크톱 앱에서 Persistent가 활성화되면 effort가 고정된다. CLI에서는 `/model`로 지원 범위를 확인하고 장기 작업에는 `/goal`로 완료 조건을 지정한다. 새 세션을 열거나 하위 작업에 다른 모델을 지정해도 진행 중인 주 세션의 모델은 바뀌지 않는다.

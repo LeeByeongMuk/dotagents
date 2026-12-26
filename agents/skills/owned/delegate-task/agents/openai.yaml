@@ -1,0 +1,4 @@
+interface:
+  display_name: "Delegate Task"
+  short_description: "Route approved subtasks and verify their results"
+  default_prompt: "Use $delegate-task to choose a model for an authorized subtask and check the returned evidence."
