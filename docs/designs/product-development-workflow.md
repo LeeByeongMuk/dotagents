@@ -183,7 +183,7 @@ Codex와 Claude Code에 같은 내부 도구 순서를 강제하지 않는다. �
 
 - [OpenAI Models](https://developers.openai.com/api/docs/models)
 - [Anthropic Choosing the right model](https://platform.claude.com/docs/en/about-claude/models/choosing-a-model)
-- [OpenAI GPT-5.6 model guidance](https://developers.openai.com/api/docs/guides/latest-model?model=gpt-5.6#prompting-best-practices)
+- [OpenAI GPT-6.3 Astra prompting guidance](https://developers.openai.com/api/docs/guides/latest-model/gpt-6.3-astra.md#prompting-best-practices)
 - [Anthropic Claude Opus 5 prompting](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5)
 - [Anthropic Claude prompting best practices](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)
 - [Claude Code subagent context](https://code.claude.com/docs/en/sub-agents#what-loads-at-startup)

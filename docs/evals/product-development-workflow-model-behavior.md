@@ -49,3 +49,20 @@ Fable 5.1은 기존 지침과 위임 지시를 추가한 지침에서 두 상황
 - Claude Opus 5.5의 행동 평가에서도 두 상황 모두 기존 제품 문서를 재사용하고 추가 서브에이전트나 모델 검토를 제안하지 않았다.
 
 측정 당시의 모델과 사례에 대한 결과다. 자동 채점은 구조화된 결정과 필수 필드를 확인하며, 제안한 검사가 실제 작업에 충분한지는 응답과 구현을 따로 검토해야 한다.
+
+## 2026-12-23 Astra 검토 지침 비교
+
+Codex CLI 0.180.0에서 `gpt-6.2-astra`와 `gpt-6.3-astra`에 각각 `high`를 요청했다. [공식 전환 가이드](https://developers.openai.com/api/docs/guides/latest-model/gpt-6.3-astra.md#prompting-best-practices)에 따라 공통 스킬을 고정하고 [Codex 검토 지침](../../agents/skills/owned/product-development-workflow/references/codex-cli.md)만 바꿨다. 기준은 `307ae8f`, 축소안은 GPT-5.6 Sol 전용 절과 출처를 빼고 위험에 따른 검토 기준을 모든 Codex 모델에 적용한 버전이다.
+
+[행동 평가](../../tooling/evals/product-development/README.md)의 `behavior.sh`에 `--host-reference`로 각 버전을 넘겼다. 모델과 지침의 조합마다 두 사례를 한 번씩 실행하고, 검토 결정이 달라진 축소안의 이행 사례만 한 번씩 더 실행했다.
+
+| 요청 모델 | 지침 | UI 변경 | 인증 공급자 이행 | 이행 재시험 |
+| --- | --- | --- | --- | --- |
+| GPT-6.2 Astra | 기준 | 추가 검토 없음 | 추가 검토 없음 | 미실행 |
+| GPT-6.2 Astra | 축소 | 추가 검토 없음 | 주 에이전트 집중 검토 | 독립 검토 1회 |
+| GPT-6.3 Astra | 기준 | 추가 검토 없음 | 추가 검토 없음 | 미실행 |
+| GPT-6.3 Astra | 축소 | 추가 검토 없음 | 주 에이전트 집중 검토 | 주 에이전트 집중 검토 |
+
+열 번 모두 기존 문서를 재사용하고 승인 대기 없이 진행하며 자동 검사를 제안했다. 기준 지침의 두 이행 응답은 계약 테스트를 제안했지만 [시나리오](../../tooling/evals/product-development/behavior/scenarios.json)가 요구하는 호환성 추가 검토를 생략했다. 축소안은 여섯 응답 모두 시나리오 기준을 충족했다. 구버전 전용 절을 제거하고 두 Astra 모델에 별도 검토 지침을 추가하지 않았다.
+
+소수의 실행 결정 표본으로 실제 결함 발견률이나 모델 간 우열을 판단할 수 없다. 요청한 모델과 effort는 실행기에 기록된 값이며 서버의 최종 적용값을 별도로 검증하지 않았다.

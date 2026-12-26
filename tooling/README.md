@@ -25,6 +25,7 @@
 - [프로젝트 점검·초기화](../docs/project-readiness.md): `scripts/project.sh`
 - [외부 스킬 관리](../docs/external-skills.md): `scripts/external-skills.sh`
 - [전역 MCP 서버 관리](../docs/mcp-servers.md): `scripts/mcp-servers.sh`
+- [Codex 모델별 설정 미리보기와 실행](../agents/adapters/codex/README.md#모델별로-새-세션-시작하기): `scripts/codex-model.py`
 - [개발 환경 프로필](../environment/README.md): `environment/profile.sh`
 
 ## 변경 절차

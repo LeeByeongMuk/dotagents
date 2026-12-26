@@ -1,0 +1,9 @@
+# Optional overrides for tooling/scripts/codex-model.py only.
+# Omit effort to inherit Codex settings. Guidance accompanies the first prompt.
+[models."gpt-6.2-astra"]
+effort = "high"
+guidance = ""
+
+[models."gpt-6.3-astra"]
+effort = "high"
+guidance = ""
