@@ -49,9 +49,45 @@ with tempfile.TemporaryDirectory() as tmp:
         assert invoke("--model", model) == dict(model=model, effort=entry.get("effort"),
                                                 guidance=entry.get("guidance", "").strip())
 
+    sol = "gpt-6.2-sol"
+    prompt = '--help $(echo x) "한글"'
+    for task, model, effort in (("quick", sol, "medium"), ("standard", sol, "high"),
+                                ("complex", new, "max"), ("review", new, "max"),
+                                ("parallel", new, "ultra"), ("delegated", new, "persistent")):
+        assert invoke("--task", task, "--prompt", prompt) == dict(model=model, effort=effort, guidance="")
+        assert invoke("--run", "--task", task, "--prompt", prompt) == [
+            "--model", model, "-c", f'model_reasoning_effort="{effort}"', "--", prompt]
+    assert invoke("--task", "quick", "--model", new)["effort"] == "medium"
+    assert invoke("--task", "quick", "--model", new, "--effort", "max") == dict(
+        model=new, effort="max", guidance="")
+    assert invoke("--model", new, "--effort", "medium")["effort"] == "medium"
+    for args in (("--task", "unknown"), ("--task", "delegated", "--model", sol),
+                 ("--task", "quick", "--model", "another/model"), ("--effort", "max"),
+                 ("--task", "quick", "--effort", "persistent"), ("--model", new, "--effort", "typo")):
+        invoke("--run", *args, reject=True)
+    invoke("--check", "--task", "quick", reject=True)
+    invoke("--check", "--effort", "max", reject=True)
+    for invalid in ('typo = {model = "gpt-6.3-astra", effort = "high"}',
+                    'quick = {model = "other", effort = "high"}',
+                    'quick = {model = "gpt-6.2-sol", effort = "persistent"}',
+                    'quick = {model = "gpt-6.2-sol", effort = 1}',
+                    'quick = {model = "gpt-6.2-sol"}',
+                    'quick = {model = "gpt-6.2-sol", effort = "high", sandbox = false}'):
+        config.write_text(f"[models]\n[tasks]\n{invalid}\n")
+        invoke("--check", reject=True)
+        invoke("--run", "--task", "quick", reject=True)
+
+    config.write_text(f'[models."{old}"]\neffort = "high"\nguidance = "검토 범위"\n'
+                      f'[tasks]\nreview = {{model = "{new}", effort = "max"}}\n')
+    assert invoke("--task", "review", "--model", old) == dict(model=old, effort="max", guidance="검토 범위")
+    invoke("--run", "--task", "review", "--model", old, reject=True)
+    assert invoke("--run", "--task", "review", "--model", old, "--prompt", prompt) == [
+        "--model", old, "-c", 'model_reasoning_effort="max"', "--", "검토 범위\n\n" + prompt]
+
+    # A profile-only file remains usable and never silently substitutes a missing task.
     config.write_text(f'[models."{old}"]\neffort = "high"\nguidance = "검토 범위"\n'
                       f'[models."{new}"]\neffort = "medium"\n')
-    prompt = '--help $(echo x) "한글"'
+    invoke("--run", "--task", "quick", reject=True)
     assert invoke("--model", old, "--prompt", prompt) == dict(model=old, effort="high", guidance="검토 범위")
     assert invoke("--run", "--model", old, "--prompt", prompt) == [
         "--model", old, "-c", 'model_reasoning_effort="high"', "--", "검토 범위\n\n" + prompt]

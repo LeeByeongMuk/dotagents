@@ -47,6 +47,11 @@ required=(
   agents/skills/owned/repo-activity-review/scripts/branch_activity.py
   tooling/tests/branch_activity_test.sh
   agents/skills/owned/repo-activity-review/agents/openai.yaml
+  agents/skills/owned/delegate-task/SKILL.md
+  agents/skills/owned/delegate-task/agents/openai.yaml
+  agents/skills/owned/delegate-task/references/herdr.md
+  agents/skills/owned/delegate-task/scripts/herdr_delegate.py
+  tooling/tests/delegate_task_test.sh
   agents/profiles/README.md
   agents/integrations/README.md
   agents/integrations/skills/modern-web-guidance/README.md

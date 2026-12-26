@@ -8,6 +8,7 @@
 | --- | --- |
 | 외부 스킬 | [선택한 스킬의 고정 커밋 설치·갱신·제거](../../docs/external-skills.md) 지원. 기본 전역·프로젝트 설치와 별도 |
 | MCP | [선언한 전역 서버를 Claude Code 사용자 범위에 적용·점검·제거](../../docs/mcp-servers.md) 지원. 기본 설치와 별도. 프로젝트용 설정 생성과 health check 기능은 없음 |
+| 다른 제공자에 작업 위임 | [delegate-task](../skills/owned/delegate-task/SKILL.md)로 사용자가 허용한 MCP 도구나 [Herdr 전용 패널](../skills/owned/delegate-task/references/herdr.md) 사용. 연결과 대상 CLI는 별도 준비 |
 | 플러그인 | 레지스트리 항목과 자동 설치 기능은 아직 없음 |
 | 외부 도구 | 외부 스킬이 요구하는 브라우저·바이너리·의존성은 별도 준비 |
 
