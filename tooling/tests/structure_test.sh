@@ -50,6 +50,11 @@ if quick != {"model_reasoning_effort": "medium"}:
     sys.exit("test failed: the quick profile must change only the reasoning effort to medium")
 PY
 
+# Alias keys follow each new model release. A pinned model ID would leave the
+# next release on the tool's own default effort.
+jq -e '.modelSettings | length > 0 and all(keys[]; startswith("claude-") | not)' \
+  "$REPO_ROOT/agents/adapters/claude/settings.example.json" >/dev/null || fail "claude settings example must key modelSettings by model alias"
+
 "$REPO_ROOT/tooling/scripts/check-owned-skills.sh" "$REPO_ROOT/agents"
 
 workflow_alias="$REPO_ROOT/agents/skills/product-development-workflow"
