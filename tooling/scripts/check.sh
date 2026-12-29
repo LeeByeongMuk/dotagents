@@ -75,6 +75,9 @@ required=(
   tooling/scripts/external_skills.py
   tooling/tests/mcp_servers_test.sh
   tooling/scripts/lib/owned-skills.sh
+  tooling/scripts/project.sh
+  tooling/scripts/lib/project-evidence.sh
+  tooling/tests/project_test.sh
   tooling/scripts/lib/install-layout.sh
   agents/adapters/claude/hooks.example.json
   tooling/tests/managed_install_test.sh
