@@ -17,6 +17,10 @@ packet = json.loads(subprocess.check_output([sys.executable, '-IB', str(tool), '
 assert len(packet['cases']) == len(cases) >= 10
 assert packet['cases'] == [{'id': row['id'], 'request': row['request']} for row in cases]
 assert all(value.strip() for value in packet['context'].values())
+for field, choices in packet['choices'].items():
+    assert field in packet['instructions']
+    assert all(label + '은 ' in packet['instructions'] or label + '는 ' in packet['instructions']
+               for label in choices), field
 expected = {row['id']: row['expected'] for row in cases}
 answers = [{'id': key, **expected[key]} for key in reversed(expected)]
 response = {'contract': packet['contract'], 'decisions': answers}

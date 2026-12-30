@@ -21,9 +21,14 @@ CHOICES = {
 }
 INSTRUCTIONS = """사례는 서로 독립적이다. 제공된 지침과 요청만으로 판단한다. 도구 사용과 실제 작업은 금지한다.
 각 사례에 대해 작업 종류, 조회 범위, 허용된 Git 작업의 마지막 단계, 검사 방식, 우선 근거 하나를 고른다.
+action의 rank는 다음 일의 우선순위 선정, recap은 과거 활동 요약, implement는 합의한 변경 실행이다.
+resume은 인수인계에 따라 이어서 작업하기, handoff는 다음 세션을 위한 기록 작성이다.
+propose는 반복된 선호를 지침 후보로 검토하기, install은 승인된 설정이나 스킬을 설치하기다.
 scope의 selected는 요청한 작업과 자료에 한정하며 account는 계정 전체다.
+publish의 none은 Git 이력 변경 없음, commit은 커밋, push는 푸시, pr은 PR 생성, merge는 병합까지다.
 checks의 inspect는 읽기 전용 확인, affected는 영향받은 검사 실행, reuse는 동일 조건 성공 재사용이다.
-focus는 PR 없는 브랜치, 기간별 이력, 합의한 대상, 인수인계, 선호, 자료 미확인, 실패한 검사 순으로 선택지에 대응한다.
+focus의 branch는 PR 없는 브랜치, history는 기간별 이력, agreed는 합의한 대상, handoff는 인수인계다.
+preferences는 선호, missing은 자료 미확인, failed는 실패한 검사다.
 JSON 객체 한 개만 반환한다. contract를 복사하고 decisions에는 각 id와 choices의 각 키에 해당하는 문자열 하나씩을 넣은 객체를 한 번씩 담는다."""
 
 

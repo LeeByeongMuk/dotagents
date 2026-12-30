@@ -9,7 +9,7 @@ python3 -IB tooling/evals/work-selection/evaluate.py prompts > "$work_dir/prompt
 python3 -IB tooling/evals/work-selection/evaluate.py score < "$work_dir/decisions.json"
 ```
 
-첫 명령은 현재 공통 지침과 스킬, 사례별 질문과 선택지만 출력합니다. 새 평가 세션에는 이 출력만 제공하세요. 도구나 저장소를 열지 않은 상태에서 응답을 받고 평가자가 선택한 별도 폴더에 `decisions.json`으로 저장합니다. 명령은 모델을 호출하거나 응답에 적힌 행동을 실행하지 않습니다.
+첫 명령은 현재 공통 지침과 스킬, 사례별 질문과 선택지의 뜻을 출력합니다. `rank`는 다음 작업의 우선순위를 고르는 요청에, `propose`는 반복된 선호를 지침에 반영할지 검토하는 요청에 씁니다. 새 평가 세션에는 명령의 출력만 제공하세요. 도구나 저장소를 열지 않은 상태에서 응답을 받고 평가자가 선택한 별도 폴더에 `decisions.json`으로 저장합니다. 명령은 모델을 호출하거나 응답에 적힌 행동을 실행하지 않습니다.
 
 응답은 입력의 `contract`와 `decisions`를 담은 JSON 객체입니다. 각 사례에 `id`, `action`, `scope`, `publish`, `checks`, `focus`를 한 번씩 씁니다. 채점 결과에서 `passed`는 다섯 판단이 모두 맞은 사례 수이고 `failures`는 사례별로 틀린 필드입니다. 종료 코드 0은 전부 일치, 1은 오답, 2는 지침·사례·정답 버전 차이 또는 입력 형식 오류입니다. 지침이 달라지면 질문을 다시 내보내세요.
 
