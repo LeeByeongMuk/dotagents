@@ -1,0 +1,4 @@
+interface:
+  display_name: "Next Work"
+  short_description: "Prioritize unfinished branches, reviews and local changes"
+  default_prompt: "Use $next-work to rank up to three remaining tasks in the selected repositories and cite the evidence for each."

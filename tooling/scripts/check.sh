@@ -47,6 +47,10 @@ required=(
   agents/skills/owned/repo-activity-review/scripts/branch_activity.py
   tooling/tests/branch_activity_test.sh
   agents/skills/owned/repo-activity-review/agents/openai.yaml
+  agents/skills/owned/next-work/SKILL.md
+  agents/skills/owned/next-work/agents/openai.yaml
+  agents/skills/owned/session-handoff/SKILL.md
+  agents/skills/owned/session-handoff/agents/openai.yaml
   agents/skills/owned/delegate-task/SKILL.md
   agents/skills/owned/delegate-task/agents/openai.yaml
   agents/skills/owned/delegate-task/references/herdr.md

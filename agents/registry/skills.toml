@@ -78,6 +78,28 @@ optional = true
 enabled_by_default = true
 
 [[skills]]
+id = "next-work"
+kind = "owned"
+source = "agents/skills/owned/next-work"
+license = "MIT"
+hosts = ["claude", "codex", "gemini"]
+profiles = ["default", "full"]
+workflows = []
+optional = true
+enabled_by_default = true
+
+[[skills]]
+id = "session-handoff"
+kind = "owned"
+source = "agents/skills/owned/session-handoff"
+license = "MIT"
+hosts = ["claude", "codex", "gemini"]
+profiles = ["default", "full"]
+workflows = []
+optional = true
+enabled_by_default = true
+
+[[skills]]
 id = "mattpocock-grilling"
 kind = "external"
 source_id = "mattpocock-skills"

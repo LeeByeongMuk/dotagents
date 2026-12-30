@@ -77,6 +77,14 @@ usage_guide_alias="$REPO_ROOT/agents/skills/usage-guide"
 [[ "$(readlink "$usage_guide_alias")" == "owned/usage-guide" ]] || fail "usage guide discovery alias target is incorrect"
 [[ -f "$usage_guide_alias/SKILL.md" ]] || fail "usage guide discovery alias does not expose SKILL.md"
 
+for skill in next-work session-handoff; do
+  discovery="$REPO_ROOT/agents/skills/$skill"
+  grep -Fqx "name: $skill" "$discovery/SKILL.md" || fail "$skill frontmatter name"
+  grep -Eq '^description: .+' "$discovery/SKILL.md" || fail "$skill description"
+  grep -Eq '^  short_description: ".{25,64}"$' "$discovery/agents/openai.yaml" || fail "$skill short description"
+  grep -Fq "  default_prompt: \"Use \$$skill " "$discovery/agents/openai.yaml" || fail "$skill invocation"
+done
+
 activity_alias="$REPO_ROOT/agents/skills/repo-activity-review"
 [[ -L "$activity_alias" ]] || fail "activity discovery alias is not a symbolic link"
 [[ "$(readlink "$activity_alias")" == "owned/repo-activity-review" ]] || fail "activity discovery alias target is incorrect"

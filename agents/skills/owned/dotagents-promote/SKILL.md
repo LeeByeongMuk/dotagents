@@ -1,6 +1,6 @@
 ---
 name: dotagents-promote
-description: Identify reusable conventions for the user's own dotagents installation when they request candidates, or prepare changes when they ask to apply a convention.
+description: Review recurring user corrections and preferences for possible reuse, or prepare changes to the user's own dotagents installation when they ask to apply a convention.
 ---
 
 # Dotagents Promote
@@ -16,6 +16,12 @@ Use this workflow when maintaining your own global dotagents installation. The d
    - `agents/skills/owned/<name>/`: repeatable multi-step procedures.
    - Reject: anything tied to one project belongs in that project's `AGENTS.md`, not in dotagents.
 3. Exclude project paths, service names, credentials, and one-off context. For a candidate review, report the candidates and their destinations, then stop. Apply changes only when the user asks. Confirm any change to the requested scope before editing.
+
+## Review preferences
+
+When asked what to remember, use only this session and examples the user selected. Do not search private chat history. Separate direct standing instructions from corrections to a single task. A repeated reminder about the same incident counts once. Look for independent situations and any contrary instruction before inferring a preference.
+
+For each proposed preference, give the scope, a short paraphrase of the evidence, an exception or counterexample, and a destination. Check existing rules first. Keep one-off approvals with their task, workspace boundaries in that workspace, and unsupported guesses out of the proposal. If the existing rule already covers the correction, explain the missed step. A review ends with the proposal. Never save or install a preference automatically.
 
 ## Apply on an isolated worktree
 
