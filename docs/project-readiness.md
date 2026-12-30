@@ -50,7 +50,9 @@ dotagents 저장소에서 기존 프로젝트 디렉터리를 명시한다.
 
 `gap: AGENTS.md contains unresolved generic starter text`가 나오면 프로젝트 목적, 실제 기술, 작업 경계와 검증 방법을 확인해 필요한 항목을 채우고 나머지는 지운다. 같은 내용이 예시로 남아 있는 경우도 직접 확인한다. 출처를 남긴 `Starter source` 문구와 일반적인 Markdown 링크는 대상이 아니다. 현재 템플릿과 정확히 일치하는 문구만 찾으므로, 다른 버전의 초안이나 직접 쓴 지침의 정확성까지 판정하지 않는다.
 
-`--check-placeholders`를 추가하면 해당 문구가 남았을 때 `doctor`는 1, `inspect`는 0으로 끝난다. 옵션을 생략하면 기존 근거만 확인한다. `## 검증 방법`, `## 검증(CI)`처럼 검증 단어 뒤에 구분자가 있는 제목을 인정한다. 코드 울타리 안의 제목과 `VerificationSuite`, `검증대기열`, `검증되지 않은 아이디어`는 세지 않는다. 본문에만 있는 명령은 이 검사에서 확인하지 않는다.
+`--check-placeholders`를 추가하면 해당 문구가 남았을 때 `doctor`는 1, `inspect`는 0으로 끝난다. 옵션을 생략하면 기존 근거만 확인한다.
+
+검증 제목에는 `## 검증 방법`, `## 검증(CI)`처럼 단어 뒤에 공백이나 구분자를 쓸 수 있다. 붙여 쓴 `검증방법`과 `검증하기`, `검증ㆍ배포`의 가운뎃점, 전각 괄호와 콜론도 인식한다. 코드 울타리 안의 제목과 `VerificationSuite`, `검증대기열`, `검증방법론`, `검증되지 않은 아이디어`는 세지 않는다. 본문에만 있는 명령은 이 검사에서 확인하지 않는다.
 
 ### 결과를 자동화 도구에서 읽기
 
@@ -102,7 +104,7 @@ FSD를 채택한 프로젝트는 생성된 `AGENTS.md`에 실제 레이어와 �
 $ project.sh doctor /path/to/project
 gap: no regular project-local instruction file
 gap: no context directory at .ai-context, docs/context, or docs/architecture; inspect project-specific references manually
-gap: no verification heading or recognized package script; record actual project checks
+gap: no verification heading or recognized package script. Record project checks under "## Verification" or "## 검증 방법".
 # exit 1
 
 $ project.sh init /path/to/project --apply

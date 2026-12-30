@@ -52,8 +52,8 @@ verification_heading() {
         heading = tolower(substr(line, RLENGTH+1))
         # LC_ALL=C treats Hangul as bytes. Check for an explicit separator,
         # not just a non-ASCII byte, so 검증대기열 is not a verification heading.
-        if (sub(/^(verification|validation|검증)/, "", heading) &&
-            (heading == "" || heading ~ /^[[:space:]]|^(·|–|—)/ ||
+        if (sub(/^(verification|validation|검증(방법|하기)?)/, "", heading) &&
+            (heading == "" || heading ~ /^[[:space:]]|^(·|ㆍ|–|—|（|：)/ ||
              (heading ~ /^[[:punct:]]/ && heading !~ /^_/))) {
           found = 1
           exit

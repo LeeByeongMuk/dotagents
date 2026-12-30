@@ -288,6 +288,8 @@ cat > "$project/AGENTS.md" <<'EOF'
 ## VerificationSuite
 ## 검증대기열
 ## 검증되지 않은 아이디어
+## 검증방법론
+## 검증하기전
 ## 검증_v2
 ####### Verification
 ````md
@@ -304,7 +306,8 @@ jq -e '.verification.headings == [] and .gaps == ["verification"]' "$TEST_ROOT/o
 printf '  ### VaLiDaTiOn (CI)\r\n' >> "$project/AGENTS.md"
 run 0 doctor "$project" --json
 jq -e '.verification.headings == ["AGENTS.md"] and .gaps == []' "$TEST_ROOT/output" >/dev/null || fail 'real verification heading missed'
-for heading in '## 검증' '## 검증 방법' '## 검증(CI)' '### 검증·배포' '## 검증: 로컬'; do
+for heading in '## 검증' '## 검증 방법' '## 검증(CI)' '### 검증·배포' '## 검증: 로컬' \
+               '## 검증방법' '## 검증하기' '### 검증ㆍ배포' '## 검증（CI）' '## 검증：로컬'; do
   printf '%s\n' "$heading" > "$project/AGENTS.md"
   run 0 doctor "$project" --json
   jq -e '.verification.headings == ["AGENTS.md"] and .gaps == []' "$TEST_ROOT/output" >/dev/null || fail "missed $heading"

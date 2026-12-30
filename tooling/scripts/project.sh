@@ -184,7 +184,7 @@ if [[ "$action" != init ]]; then
     package=unsupported
   fi
   if [[ "$verification" -eq 0 ]]; then
-    record gap verification 'gap: no verification heading or recognized package script; record actual project checks'
+    record gap verification 'gap: no verification heading or recognized package script. Record project checks under "## Verification" or "## 검증 방법".'
   else
     describe 'verification: guidance or script names found; no commands executed and no passing checks established'
   fi
