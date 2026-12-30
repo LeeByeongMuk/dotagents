@@ -50,7 +50,11 @@ verification_heading() {
       }
       if (match(line, /^#+[ \t]+/) && index(line, "#######") != 1) {
         heading = tolower(substr(line, RLENGTH+1))
-        if (heading ~ /^(verification|validation)([^a-z0-9_]|$)/ || heading ~ /^검증/) {
+        # LC_ALL=C treats Hangul as bytes. Check for an explicit separator,
+        # not just a non-ASCII byte, so 검증대기열 is not a verification heading.
+        if (sub(/^(verification|validation|검증)/, "", heading) &&
+            (heading == "" || heading ~ /^[[:space:]]|^(·|–|—)/ ||
+             (heading ~ /^[[:punct:]]/ && heading !~ /^_/))) {
           found = 1
           exit
         }
