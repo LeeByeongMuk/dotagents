@@ -47,6 +47,7 @@ elif args[:2] == ["agent", "start"]:
     if case == "other-agent": info["agent"] = "codex"
     if case == "other-name": info["name"] = "unrelated"
     if case == "moved": info["pane_id"] = "w9:p3"
+    if case == "moved-workspace": info["workspace_id"] = "w7"
     if case == "missing-terminal": del info["terminal_id"]
     if case == "new-terminal": info["terminal_id"] = "term-8"
     if case == "changed-dir": info["cwd"] = "/"
@@ -68,9 +69,11 @@ print(json.dumps(dict(result=result)))
     stub.chmod(0o755)
     brief = 'proof-only $(touch unexpected) "테스트" --run'
 
-    def invoke(*args, case="ok", reject=False, count=0, body=brief, inside=True):
+    def invoke(*args, case="ok", reject=False, count=0, body=brief, inside=True, workspace=True, caller="w3:p6"):
         log.unlink(missing_ok=True)
-        child = dict(env, CASE=case)
+        child = dict(env, CASE=case, HERDR_PANE_ID=caller)
+        if not workspace:
+            del child["HERDR_WORKSPACE_ID"]
         if not inside:
             del child["HERDR_ENV"]
         p = subprocess.run([sys.executable, "-IB", helper, *args], cwd=work, env=child,
@@ -133,12 +136,16 @@ print(json.dumps(dict(result=result)))
     invoke(*agy, "--read-only", "--run", reject=True)
     invoke(*readonly, "--run", case="missing-dir", reject=True, count=1)
     invoke(*readonly, "--run", case="lost-dir", reject=True, count=2)
+    invoke(*readonly, "--run", case="letter-pane", workspace=False, count=3)
+    invoke(*readonly, "--run", case="other-workspace", workspace=False, reject=True, count=1)
+    for caller in ("", "w3:p6:extra", "wA:pH"):
+        invoke(*readonly, "--run", caller=caller, reject=True)
     # No prompt on startup failure, no retry or fallback after uncertain delivery.
     for case in ("malformed", "bad-pane", "bad-suffix", "current", "other-workspace",
                  "wrong-metadata", "occupied", "wrong-dir"):
         invoke(*claude, "--run", case=case, reject=True, count=1)
     for case in ("start-blocked", "unready", "other-agent", "other-name", "moved",
-                 "missing-terminal", "new-terminal", "changed-dir"):
+                 "missing-terminal", "new-terminal", "changed-dir", "moved-workspace"):
         invoke(*claude, "--run", case=case, reject=True, count=2)
     for case in ("timeout", "bad-json", "blocked", "working", "unknown", "replaced"):
         invoke(*claude, "--run", case=case, reject=True, count=3)

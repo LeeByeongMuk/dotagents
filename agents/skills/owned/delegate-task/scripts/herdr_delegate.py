@@ -68,16 +68,19 @@ def dispatch(plan, prompt):
             return not read_only
         return Path(directory).is_absolute() and Path(directory).resolve() == cwd
 
+    pane_id = re.compile(r"(w[A-Za-z0-9]+):p[A-Za-z0-9]+")
+    caller = pane_id.fullmatch(os.environ.get("HERDR_PANE_ID", ""))
+    if not caller or os.environ.get("HERDR_WORKSPACE_ID", caller[1]) != caller[1]:
+        raise RuntimeError("cannot identify the calling Herdr pane and workspace")
+    workspace = caller[1]
     created = herdr("pane", "split", "--current", "--direction", "right", "--no-focus",
                     "--cwd", str(cwd))["pane"]
     pane, terminal = created["pane_id"], created["terminal_id"]
     # Herdr also uses letters in pane IDs. Keep the exact ID from the
     # split and reject the caller's pane and other workspaces before start.
-    workspace = os.environ.get("HERDR_WORKSPACE_ID")
-    match = isinstance(pane, str) and re.fullmatch(r"(w[A-Za-z0-9]+):p[A-Za-z0-9]+", pane)
-    if (not match or pane == os.environ.get("HERDR_PANE_ID")
-            or (workspace and match[1] != workspace)
-            or created.get("workspace_id", match[1]) != match[1]):
+    match = isinstance(pane, str) and pane_id.fullmatch(pane)
+    if (not match or pane == caller[0] or match[1] != workspace
+            or created.get("workspace_id", workspace) != workspace):
         raise RuntimeError("invalid pane ID")
     if not isinstance(terminal, str) or not terminal or created.get("agent"):
         raise RuntimeError("expected a new shell terminal")
@@ -88,6 +91,7 @@ def dispatch(plan, prompt):
 
     def same_agent(info):
         return (info["pane_id"] == pane and info["terminal_id"] == terminal
+                and info.get("workspace_id", workspace) == workspace
                 and info["name"] == name and info.get("agent") in (None, plan["agent"]))
 
     options = READ_ONLY_CLAUDE if read_only else ()
