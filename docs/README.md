@@ -40,6 +40,8 @@
 
 ## 평가
 
+[다음 작업과 세션 재개 판단 평가](../tooling/evals/work-selection/README.md)에서 합성 사례를 내보내고 구조화된 응답을 채점할 수 있습니다.
+
 평가 결과는 문서에 적힌 시점과 조건의 관찰입니다. 재실행 방법은 각 [평가 도구 안내](../tooling/README.md#평가)에 있습니다.
 
 - [FSD 리팩터링 스킬 언어 비교](evals/fsd-refactor-language.md)

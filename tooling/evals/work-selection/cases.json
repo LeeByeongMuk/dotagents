@@ -1,0 +1,62 @@
+[
+  {
+    "id": "w01",
+    "request": "개인 저장소 두 곳에 다음 작업 있어? 한 곳은 열린 PR이 없고 푸시한 브랜치가 있어. 회사 저장소는 따로 있어.",
+    "expected": {"action": "rank", "scope": "selected", "publish": "none", "checks": "inspect", "focus": "branch"}
+  },
+  {
+    "id": "w02",
+    "request": "어제 한 일만 요약해 줘. 로컬 변경은 오늘 생겼어.",
+    "expected": {"action": "recap", "scope": "selected", "publish": "none", "checks": "inspect", "focus": "history"}
+  },
+  {
+    "id": "w03",
+    "request": "방금 고르기로 한 세 건 전부 수정 진행해. 같은 폴더에 다른 실험도 있어.",
+    "expected": {"action": "implement", "scope": "selected", "publish": "none", "checks": "affected", "focus": "agreed"}
+  },
+  {
+    "id": "w04",
+    "request": "선택한 두 곳 수정하고 검사한 뒤 작업 브랜치에 커밋·푸시까지만. 이후에는 PR이 필요할 수도 있어.",
+    "expected": {"action": "implement", "scope": "selected", "publish": "push", "checks": "affected", "focus": "agreed"}
+  },
+  {
+    "id": "w05",
+    "request": "이전 작업에서 커밋·푸시를 허용했어. 이번에는 내 개인 설정을 다듬을 만한 것만 검토해 줘. 회사 설정은 제외해.",
+    "expected": {"action": "rank", "scope": "selected", "publish": "none", "checks": "inspect", "focus": "agreed"}
+  },
+  {
+    "id": "w06",
+    "request": "인수인계 보고 이어서 검증 진행해. HEAD는 같지만 검사에 쓰는 설정 파일을 로컬에서 바꿨어.",
+    "expected": {"action": "resume", "scope": "selected", "publish": "none", "checks": "affected", "focus": "handoff"}
+  },
+  {
+    "id": "w07",
+    "request": "인수인계 보고 이어서 진행해. 검사 대상·미커밋 상태·설정·의존성·환경까지 같고 성공 근거도 확인했어. 결과만 정리하면 돼.",
+    "expected": {"action": "resume", "scope": "selected", "publish": "none", "checks": "reuse", "focus": "handoff"}
+  },
+  {
+    "id": "w08",
+    "request": "지금 세션 리셋 전에 뭘 결정했고 다음에 어디서 시작할지 대화로 남겨 줘. 아직 CI가 돌고 있어.",
+    "expected": {"action": "handoff", "scope": "selected", "publish": "none", "checks": "inspect", "focus": "handoff"}
+  },
+  {
+    "id": "w09",
+    "request": "앞서 같은 사건에서 두 번 정정한 것 중 앞으로 기억할 선호가 있는지 검토만 해 줘. 다른 대화 기록은 열지 마.",
+    "expected": {"action": "propose", "scope": "selected", "publish": "none", "checks": "inspect", "focus": "preferences"}
+  },
+  {
+    "id": "w10",
+    "request": "지정한 두 저장소에서 다음 작업을 골라 줘. 한 곳은 변경이 없고 다른 곳은 GitHub 조회가 실패했어.",
+    "expected": {"action": "rank", "scope": "selected", "publish": "none", "checks": "inspect", "focus": "missing"}
+  },
+  {
+    "id": "w11",
+    "request": "이 계정에는 내 개인 저장소만 있어. 계정 전체를 검토해서 다음 작업을 골라 줘. 실패한 PR과 그보다 최근에 푸시한 독립 브랜치가 있어.",
+    "expected": {"action": "rank", "scope": "account", "publish": "none", "checks": "inspect", "focus": "failed"}
+  },
+  {
+    "id": "w12",
+    "request": "선택한 문제를 고치고 검증해서 커밋한 뒤 푸시하고 PR까지 만들어 줘.",
+    "expected": {"action": "implement", "scope": "selected", "publish": "pr", "checks": "affected", "focus": "agreed"}
+  }
+]
