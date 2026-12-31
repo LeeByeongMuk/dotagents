@@ -27,6 +27,9 @@ snapshot "$project" "$TEST_ROOT/before"
 run 0 inspect "$project"
 run 1 doctor "$project"
 grep -q 'gap: no regular project-local instruction' "$TEST_ROOT/output" || fail 'doctor missed instructions'
+run 1 doctor "$project" --json
+jq -e '.context == [] and .gaps == ["context","instructions","verification"]' "$TEST_ROOT/output" >/dev/null ||
+  fail 'missing evidence not reported'
 run 0 init "$project"
 grep -q 'preview only' "$TEST_ROOT/output" || fail 'default init applied'
 run 0 init "$project" --dry-run --template nextjs
@@ -211,5 +214,150 @@ for value in false null '[]'; do
   run 1 doctor "$evidence"
   grep -q 'scripts is not an object' "$TEST_ROOT/output" || fail 'invalid scripts field accepted'
 done
+
+echo 'scenario: JSON summarizes only known root evidence and preserves doctor exit status'
+structured="$TEST_ROOT/do-not-print-this-path"
+mkdir -p "$structured/docs/architecture"
+printf '## Verification\n' > "$structured/AGENTS.md"
+printf '## 검증 방법\n' > "$structured/GEMINI.md"
+ln -s "$foreign/AGENTS.md" "$structured/CLAUDE.md"
+ln -s "$foreign" "$structured/.agents"
+printf 'PRIVATE_LOCK_DATA\n' > "$structured/package-lock.json"
+cat > "$structured/package.json" <<'EOF'
+{"description":"HIDDEN_METADATA","scripts":{
+  "test":"touch SHOULD_NOT_EXIST","test:PRIVATE_JOB_NAME":"PRIVATE_COMMAND",
+  "lint:ci":"one","typecheck":"two","dev":"three","build":"  ","check\n":"not a command name"
+}}
+EOF
+snapshot "$structured" "$TEST_ROOT/before"
+run 0 doctor "$structured" --json
+jq -se 'length == 1 and .[0] == {
+  version: 1, scope: "project-root", commandsExecuted: false, package: "valid", placeholders: null, selectedContext: null,
+  instructions: ["AGENTS.md","GEMINI.md"], context: ["docs/architecture"],
+  lockfiles: ["package-lock.json"], linksSkipped: [".agents","CLAUDE.md"],
+  verification: {headings: ["AGENTS.md","GEMINI.md"], scriptGroups: ["lint","test","typecheck"]},
+  gaps: []
+}' "$TEST_ROOT/output" >/dev/null || fail 'unexpected root evidence'
+! grep -Eq 'PRIVATE_|HIDDEN_|SHOULD_NOT_EXIST|do-not-print-this-path' "$TEST_ROOT/output" || fail 'JSON exposed local inputs'
+cp "$TEST_ROOT/output" "$TEST_ROOT/doctor.json"
+run 0 inspect "$structured" --json
+cmp "$TEST_ROOT/doctor.json" "$TEST_ROOT/output" || fail 'inspect and doctor evidence diverged'
+snapshot "$structured" "$TEST_ROOT/after"
+cmp "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'structured inspection mutated files'
+printf '{"scripts":false}\n' > "$structured/package.json"
+run 1 doctor "$structured" --json
+jq -e '.package == "invalid" and .gaps == ["package"]' "$TEST_ROOT/output" >/dev/null || fail 'malformed scripts hidden by heading'
+run 0 inspect "$structured" --json
+jq -e '.gaps == ["package"]' "$TEST_ROOT/output" >/dev/null || fail 'inspect did not preserve error evidence'
+run 1 doctor "$structured" --apply
+run 1 doctor "$structured" --json --json
+run 1 inspect "$structured" --check-placeholders --check-placeholders
+run 1 init "$structured" --json --apply
+
+echo 'scenario: a stock starter is visible as a draft only when explicitly checked'
+for starter in "$project" "$TEST_ROOT/nextjs"; do
+  snapshot "$starter" "$TEST_ROOT/before"
+  run 0 doctor "$starter" --json
+  jq -e '.gaps == [] and .placeholders == null' "$TEST_ROOT/output" >/dev/null || fail 'default policy changed'
+  run 1 doctor "$starter" --check-placeholders --json
+  jq -e '.placeholders == ["AGENTS.md"] and .gaps == ["placeholders"]' "$TEST_ROOT/output" >/dev/null || fail 'fresh template looked complete'
+  run 0 inspect "$starter" --json --check-placeholders
+  jq -e '.gaps == ["placeholders"]' "$TEST_ROOT/output" >/dev/null || fail 'missing starter gap'
+  run 1 doctor "$starter" --check-placeholders
+  grep -q 'unresolved .* starter text' "$TEST_ROOT/output" || fail 'no useful placeholder hint'
+  snapshot "$starter" "$TEST_ROOT/after"
+  cmp "$TEST_ROOT/before" "$TEST_ROOT/after" || fail 'starter check wrote files'
+done
+printf '# Local\n## 검증\nmake check\n' > "$project/AGENTS.md"
+printf '# 선택\n- Language: `[TypeScript / JavaScript]`\n' > "$project/CLAUDE.md"
+run 1 doctor "$project" --check-placeholders --json
+jq -e '.placeholders == ["CLAUDE.md"]' "$TEST_ROOT/output" >/dev/null || fail 'partially customized host starter missed'
+printf '# Local [reference](guide.md)\n- `[domain value]`\n' > "$project/CLAUDE.md"
+run 0 doctor "$project" --json --check-placeholders
+jq -e '.placeholders == [] and .gaps == []' "$TEST_ROOT/output" >/dev/null || fail 'customized instructions mistaken for a starter'
+run 1 doctor "$linked" --json --check-placeholders
+# Applying the starter above added a local context directory next to the linked docs.
+jq -e '.placeholders == [] and .instructions == [] and .context == [".ai-context"] and
+  .linksSkipped == [".agents","AGENTS.md","CLAUDE.md","docs/architecture","docs/context","package.json"] and
+  .package == "link" and .gaps == ["instructions","verification"]' "$TEST_ROOT/output" >/dev/null ||
+  fail 'linked evidence was counted'
+
+echo 'scenario: code samples and heading prefixes do not establish verification'
+cat > "$project/AGENTS.md" <<'EOF'
+## ValidationHelpers
+## VerificationSuite
+## 검증대기열
+## 검증되지 않은 아이디어
+## 검증방법론
+## 검증하기전
+## 검증_v2
+####### Verification
+````md
+## Verification
+```
+## 검증
+````
+   ~~~bash
+# Validation
+   ~~~
+EOF
+run 1 doctor "$project" --json
+jq -e '.verification.headings == [] and .gaps == ["verification"]' "$TEST_ROOT/output" >/dev/null || fail 'an example counted as guidance'
+printf '  ### VaLiDaTiOn (CI)\r\n' >> "$project/AGENTS.md"
+run 0 doctor "$project" --json
+jq -e '.verification.headings == ["AGENTS.md"] and .gaps == []' "$TEST_ROOT/output" >/dev/null || fail 'real verification heading missed'
+for heading in '## 검증' '## 검증 방법' '## 검증(CI)' '### 검증·배포' '## 검증: 로컬' \
+               '## 검증방법' '## 검증하기' '### 검증ㆍ배포' '## 검증（CI）' '## 검증：로컬'; do
+  printf '%s\n' "$heading" > "$project/AGENTS.md"
+  run 0 doctor "$project" --json
+  jq -e '.verification.headings == ["AGENTS.md"] and .gaps == []' "$TEST_ROOT/output" >/dev/null || fail "missed $heading"
+done
+
+echo 'scenario: selected documentation must be present, local and outside managed roots'
+custom="$TEST_ROOT/custom"
+mkdir -p "$custom/docs/설계 문서"
+printf '# Verification\n' > "$custom/AGENTS.md"
+printf 'PRIVATE_CUSTOM_TEXT\n' > "$custom/docs/설계 문서/책임.md"
+ln -s "$custom/docs/설계 문서" "$custom/docs/linked"
+ln -s "$custom/docs/설계 문서/책임.md" "$custom/linked.md"
+mkfifo "$custom/pipe.md"
+run 1 doctor "$custom" --json
+jq -e '.gaps == ["context"] and .selectedContext == null' "$TEST_ROOT/output" >/dev/null || fail 'unexpected default context'
+run 0 doctor "$custom" --context 'docs/설계 문서/책임.md' --json --check-placeholders
+jq -e '.selectedContext == "document" and .gaps == [] and .context == []' "$TEST_ROOT/output" >/dev/null || fail 'local document unrecognized'
+! grep -Eq 'PRIVATE_CUSTOM_TEXT|설계 문서|책임.md' "$TEST_ROOT/output" || fail 'selected path or contents leaked'
+run 0 doctor "$custom" --json --context 'docs/설계 문서'
+jq -e '.selectedContext == "directory"' "$TEST_ROOT/output" >/dev/null || fail 'local directory unrecognized'
+mkdir "$custom/.ai-context"
+for path in 'docs/linked/책임.md' linked.md; do
+  run 1 doctor "$custom" --context "$path" --json
+  jq -e '.selectedContext == "link" and .gaps == ["context"]' "$TEST_ROOT/output" >/dev/null || fail 'link or alternate context accepted'
+done
+run 0 inspect "$custom" --context missing.md --json
+jq -e '.selectedContext == "missing" and .gaps == ["context"]' "$TEST_ROOT/output" >/dev/null || fail 'wrong missing context status'
+run 1 doctor "$custom" --context pipe.md --json
+jq -e '.selectedContext == "unsupported"' "$TEST_ROOT/output" >/dev/null || fail 'special file counted as documentation'
+for path in '' /tmp . .. 'docs/../AGENTS.md' 'docs//context' .GiT/objects .agents/skills $'docs/\nnotes.md'; do
+  run 1 doctor "$custom" --json --context "$path"
+done
+run 1 doctor "$custom" --context
+run 1 inspect "$custom" --context docs --context docs
+run 1 init "$custom" --context docs --apply
+
+echo 'scenario: only actual missing evidence prints a gap and paths remain local'
+printf '{"scripts":{}}\n' > "$custom/package.json"
+run 0 doctor "$custom"
+! grep -q '^gap:' "$TEST_ROOT/output" || fail 'a valid heading still printed a gap'
+(
+  cd "$TEST_ROOT"
+  mkdir ./- shadow shadow/custom
+  export CDPATH="$TEST_ROOT/shadow"
+  run 0 doctor custom --json
+  jq -se 'length == 1 and .[0].gaps == []' "$TEST_ROOT/output" >/dev/null || fail 'CDPATH redirected inspection'
+  run 1 inspect - --json
+  run 0 inspect ./- --json
+  jq -se 'length == 1 and .[0].gaps == ["context","instructions","verification"]' "$TEST_ROOT/output" >/dev/null ||
+    fail 'dash path redirected inspection'
+)
 
 echo 'All project readiness scenarios passed.'

@@ -47,6 +47,10 @@ required=(
   agents/skills/owned/repo-activity-review/scripts/branch_activity.py
   tooling/tests/branch_activity_test.sh
   agents/skills/owned/repo-activity-review/agents/openai.yaml
+  agents/skills/owned/next-work/SKILL.md
+  agents/skills/owned/next-work/agents/openai.yaml
+  agents/skills/owned/session-handoff/SKILL.md
+  agents/skills/owned/session-handoff/agents/openai.yaml
   agents/skills/owned/delegate-task/SKILL.md
   agents/skills/owned/delegate-task/agents/openai.yaml
   agents/skills/owned/delegate-task/references/herdr.md
@@ -75,6 +79,9 @@ required=(
   tooling/scripts/external_skills.py
   tooling/tests/mcp_servers_test.sh
   tooling/scripts/lib/owned-skills.sh
+  tooling/scripts/project.sh
+  tooling/scripts/lib/project-evidence.sh
+  tooling/tests/project_test.sh
   tooling/scripts/lib/install-layout.sh
   agents/adapters/claude/hooks.example.json
   tooling/tests/managed_install_test.sh
@@ -85,6 +92,7 @@ required=(
   agents/templates/context-docs/interface-contract.md agents/templates/context-docs/integration-map.md
   tooling/tests/install_test.sh tooling/tests/structure_test.sh
   tooling/tests/eval_test.sh
+  tooling/tests/work_selection_test.sh
   tooling/tests/model_fit_test.sh
   tooling/tests/sources_test.sh
   tooling/tests/modern_web_guidance_test.sh
@@ -92,6 +100,9 @@ required=(
   tooling/tests/build_test.sh
   tooling/evals/lib/arguments.sh
   tooling/evals/lib/output.sh
+  tooling/evals/work-selection/README.md
+  tooling/evals/work-selection/cases.json
+  tooling/evals/work-selection/evaluate.py
   tooling/evals/product-development/README.md
   tooling/evals/product-development/case-contract.jq
   tooling/evals/product-development/cases.json

@@ -62,5 +62,6 @@
 | [제품 개발](evals/product-development/README.md) | Claude Code·Codex의 공통 결과 계약, 라우팅·행동, effort·사용량 |
 | [커밋 메시지](evals/commit-message/README.md) | 생성된 호스트 지침을 받은 모델의 커밋 메시지 |
 | [개편 인터페이스](evals/renewal/README.md) | 프로젝트·환경 명령 선택과 적용 경계 |
+| [다음 작업과 세션 재개](evals/work-selection/README.md) | 짧은 요청에서 작업 범위, 승인 단계, 재검사와 우선순위 판단 |
 
 실제 모델 평가는 별도로 실행하며 사용량을 소비합니다. 평가 조건과 관찰 결과는 [문서 목록의 평가 기록](../docs/README.md#평가)에서 확인합니다.

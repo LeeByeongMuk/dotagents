@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Project-owned starters and read-only readiness evidence; no global installation.
 set -euo pipefail
+unset CDPATH
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
@@ -9,13 +10,16 @@ source "$SCRIPT_DIR/lib/paths.sh"
 usage() {
   cat <<'EOF'
 Usage:
-  project.sh inspect PROJECT
-  project.sh doctor PROJECT
+  project.sh inspect PROJECT [--json] [--check-placeholders] [--context PATH]
+  project.sh doctor PROJECT [--json] [--check-placeholders] [--context PATH]
   project.sh init PROJECT [--template generic|nextjs] [--dry-run|--apply]
 
 PROJECT must be an existing directory. init previews by default; --apply adds
 missing local starter files. Existing files and symlinks are always preserved.
 inspect and doctor never run project commands. doctor exits 1 for missing evidence.
+--json reports root evidence without local paths or script text (requires jq).
+--check-placeholders flags unresolved generic and Next.js starter items.
+--context checks a project-relative Markdown file or directory as context.
 EOF
 }
 fail() { echo "error: $*" >&2; exit 1; }
@@ -28,8 +32,29 @@ selected="$1"; shift
 template=generic
 apply=0
 mode_seen=0
+json=0
+check_placeholders=0
+selected_context=''
 while [[ $# -gt 0 ]]; do
-  [[ "$action" == init ]] || fail "options are only supported by init"
+  if [[ "$action" != init ]]; then
+    case "$1" in
+      --json) [[ "$json" -eq 0 ]] || fail "duplicate --json"; json=1 ;;
+      --check-placeholders)
+        [[ "$check_placeholders" -eq 0 ]] || fail "duplicate --check-placeholders"
+        check_placeholders=1 ;;
+      --context)
+        [[ $# -ge 2 && -z "$selected_context" && -n "$2" && "$2" != -* ]] || fail "provide one --context path"
+        case "/$2/" in
+          *//*|*/./*|*/../*|*/.[Gg][Ii][Tt]/*|*/.[Aa][Gg][Ee][Nn][Tt][Ss]/*|*[[:cntrl:]]*)
+            fail "choose a relative context path without dot segments or reserved directories" ;;
+        esac
+        selected_context="$2"
+        shift ;;
+      *) fail "unsupported option for project inspection" ;;
+    esac
+    shift
+    continue
+  fi
   case "$1" in
     --template) [[ $# -ge 2 ]] || fail "--template requires a name"; template="$2"; shift 2 ;;
     --apply|--dry-run)
@@ -64,55 +89,73 @@ git_common_directory() {
 }
 
 if [[ "$action" != init ]]; then
+  source "$SCRIPT_DIR/lib/project-evidence.sh"
+  if [[ "$json" -eq 1 ]]; then
+    command -v jq >/dev/null 2>&1 || fail "jq is required for --json"
+  fi
+  evidence=''
+  package=absent
+  selected_state=''
   missing=0
   instructions=0
   verification=0
-  echo "project: $project"
+  describe "project: $project"
   for relative in AGENTS.md CLAUDE.md GEMINI.md .agents; do
     target="$project/$relative"
     if [[ -L "$target" ]]; then
-      echo "link: $relative (preserved; target not inspected)"
+      record link "$relative" "link: $relative (preserved; target not inspected)"
     elif [[ -f "$target" ]]; then
-      echo "local: $relative"
-      [[ "$relative" == .agents ]] || instructions=1
-      if [[ "$relative" != .agents ]] && LC_ALL=C grep -Eiq '^#{1,6} +(verification|validation|검증)' "$target"; then
+      describe "local: $relative"
+      [[ "$relative" != .agents ]] || continue
+      instructions=1
+      record instruction "$relative"
+      if verification_heading "$target"; then
+        record heading "$relative"
         verification=1
       fi
+      if [[ "$check_placeholders" -eq 1 ]]; then
+        inspect_starter "$target" "$relative"
+      fi
     elif [[ -d "$target" ]]; then
-      echo "local directory: $relative (contents not traversed)"
+      describe "local directory: $relative (contents not traversed)"
     elif [[ -e "$target" ]]; then
-      echo "unsupported: $relative (not inspected)"
+      describe "unsupported: $relative (not inspected)"
     else
-      echo "missing: $relative"
+      describe "missing: $relative"
     fi
   done
   if [[ "$instructions" -eq 0 ]]; then
-    echo 'gap: no regular project-local instruction file'
-    missing=1
+    record gap instructions 'gap: no regular project-local instruction file'
   fi
   context=0
   for relative in .ai-context docs/context docs/architecture; do
     # Do not follow a symlink at any component of the inspected relative path.
     if [[ -L "$project/${relative%%/*}" || -L "$project/$relative" ]]; then
-      echo "link: $relative (target not inspected)"
+      record link "$relative" "link: $relative (target not inspected)"
     elif [[ -d "$project/$relative" ]]; then
-      echo "context location: $relative (content and completeness not validated)"
+      record context "$relative" "context location: $relative (content and completeness not validated)"
       context=1
     fi
   done
-  if [[ "$context" -eq 0 ]]; then
-    echo 'gap: no context directory at .ai-context, docs/context, or docs/architecture; inspect project-specific references manually'
-    missing=1
+  if [[ -n "$selected_context" ]]; then
+    selected_state="$(context_state "$project" "$selected_context")"
+    case "$selected_state" in
+      document|directory) describe "context location: selected $selected_state (contents not inspected)" ;;
+      *) record gap context "gap: selected context is $selected_state; choose a local Markdown file or directory" ;;
+    esac
+  elif [[ "$context" -eq 0 ]]; then
+    record gap context 'gap: no context directory at .ai-context, docs/context, or docs/architecture; inspect project-specific references manually'
   fi
   for relative in package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock bun.lock bun.lockb; do
     if [[ -L "$project/$relative" ]]; then
-      echo "link: $relative (target not inspected)"
+      record link "$relative" "link: $relative (target not inspected)"
     elif [[ -f "$project/$relative" ]]; then
-      echo "package manager evidence: $relative"
+      record lock "$relative" "package manager evidence: $relative"
     fi
   done
   if [[ -L "$project/package.json" ]]; then
-    echo 'link: package.json (target not inspected)'
+    package=link
+    record link package.json 'link: package.json (target not inspected)'
   elif [[ -f "$project/package.json" ]]; then
     command -v jq >/dev/null 2>&1 || fail "jq is required to inspect package.json"
     # Report only known script names, never command contents or arbitrary metadata.
@@ -120,28 +163,33 @@ if [[ "$action" != init ]]; then
       if length == 1 and (.[0] | type == "object") then .[0] else error("object required") end
       | if has("scripts") then .scripts else {} end
       | if type == "object" then to_entries else error("scripts object required") end
-      | map(select(.key | test("^(build|check|lint|test|typecheck)(:[A-Za-z0-9_-]+)*$"))
+      | map(select(.key | test("^(build|check|lint|test|typecheck)(:[A-Za-z0-9_-]+)*\\z"))
           | select(.value | type == "string" and test("\\S")) | .key)
       | sort | join("\n")
     ' "$project/package.json" 2>/dev/null)"; then
+      package=valid
       if [[ -n "$scripts" ]]; then
-        while IFS= read -r name; do echo "verification candidate: package.json script $name (not executed)"; done <<< "$scripts"
+        while IFS= read -r name; do
+          record script "${name%%:*}" "verification candidate: package.json script $name (not executed)"
+        done <<< "$scripts"
         verification=1
       else
-        echo 'gap: no recognized verification script names with nonblank commands in package.json'
+        describe 'note: no recognized verification script names with nonblank commands in package.json'
       fi
     else
-      echo 'gap: package.json is invalid or scripts is not an object'
-      missing=1
+      package=invalid
+      record gap package 'gap: package.json is invalid or scripts is not an object'
     fi
+  elif [[ -e "$project/package.json" ]]; then
+    package=unsupported
   fi
   if [[ "$verification" -eq 0 ]]; then
-    echo 'gap: no verification heading or recognized package script; record actual project checks'
-    missing=1
+    record gap verification 'gap: no verification heading or recognized package script. Record project checks under "## Verification" or "## 검증 방법".'
   else
-    echo 'verification: guidance or script names found; no commands executed and no passing checks established'
+    describe 'verification: guidance or script names found; no commands executed and no passing checks established'
   fi
-  echo 'scope: root instruction files and common context locations only; nested instructions and custom conventions require manual review'
+  describe 'scope: root instruction files and common context locations only; nested instructions and custom conventions require manual review'
+  if [[ "$json" -eq 1 ]]; then print_evidence; fi
   [[ "$action" != doctor || "$missing" -eq 0 ]]
   exit $?
 fi

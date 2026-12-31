@@ -2,7 +2,7 @@
 
 [문서 목록](README.md) · [전역 설치](install.md)
 
-`tooling/scripts/project.sh`는 선택한 프로젝트의 로컬 지침·컨텍스트·검증 근거를 살피고, 없을 때 유지 중인 템플릿으로 시작할 수 있게 한다. 전역 dotagents 설치와 독립적으로 동작한다. Bash와 기본 파일 도구를 사용하고, `package.json`이 있을 때 점검에는 `jq`가 필요하다.
+`tooling/scripts/project.sh`는 선택한 프로젝트의 로컬 지침·컨텍스트·검증 근거를 살피고, 없을 때 유지 중인 템플릿으로 시작할 수 있게 한다. 전역 dotagents 설치와 독립적으로 동작한다. Bash와 기본 파일 도구를 사용한다. `package.json`을 점검하거나 `--json`을 사용할 때는 `jq`가 필요하다.
 
 ## 프로젝트에 적용하는 기본 방식
 
@@ -22,12 +22,58 @@ dotagents 저장소에서 기존 프로젝트 디렉터리를 명시한다.
 두 명령은 같은 근거를 출력한다. `inspect`는 누락이 있어도 종료 코드 0, `doctor`는 아래 근거가 빠지면 1이다. 잘못된 인자·없는 프로젝트 경로·필요한 `jq`의 누락은 두 명령 모두 실패한다.
 
 - 루트의 일반 파일 `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` 중 하나
-- `.ai-context`, `docs/context`, `docs/architecture` 중 디렉터리 하나
+- `.ai-context`, `docs/context`, `docs/architecture` 중 디렉터리 하나 또는 `--context`로 지정한 문서나 디렉터리
 - 지침 파일의 Verification·Validation·검증 제목, 또는 `package.json`에서 비어 있지 않은 명령 문자열이 있는 `build`, `check`, `lint`, `test`, `typecheck` 및 `lint:ci` 같은 하위 이름
 
 `package.json`에서는 해당 스크립트 이름만 출력한다. 명령 본문·임의 메타데이터는 출력하거나 실행하지 않는다. 알려진 lockfile의 존재도 패키지 매니저 근거로 표시하되, 도구나 의존성을 설치하지 않는다.
 
 종료 코드 0은 위 근거의 존재를 뜻한다. 도메인 설명의 완성도, 지침의 최신성, 스크립트의 안전성·성공, 호스트의 실제 지침 로딩은 검사하지 않는다. 다른 컨텍스트 위치나 모듈별 지침을 사용하는 프로젝트는 그 프로젝트의 참조를 직접 확인한다. 루트의 지침·메타데이터 파일과 컨텍스트 경로가 링크이면 대상을 읽지 않는다. `.agents`의 내용도 순회하지 않는다.
+
+### 기존 문서 위치 선택
+
+프로젝트 지침이 별도로 가리키는 문서나 디렉터리는 프로젝트 루트 기준의 상대 경로로 한 곳만 지정한다.
+
+```bash
+./tooling/scripts/project.sh doctor /path/to/project --context docs/설계.md
+./tooling/scripts/project.sh inspect /path/to/project --context docs/workflows --json
+```
+
+`--context`를 사용하면 지정한 일반 Markdown 파일(`.md`) 또는 디렉터리의 존재만 컨텍스트 판정에 사용한다. 기본 위치가 있어도 지정한 경로가 잘못되면 `context`가 누락으로 표시된다. 문서 내용이나 디렉터리 목록은 읽지 않는다. 중간 경로까지 링크를 확인하고 첫 링크에서 멈춘다. 절대 경로, 빈 경로 요소, `.`·`..`, `.git`·`.agents`가 포함된 경로는 받지 않는다. 초기화 위치는 바뀌지 않는다.
+
+### 템플릿에서 아직 바꾸지 않은 항목 찾기
+
+초기화 후에는 실제 프로젝트에서 확인한 내용으로 지침을 바꾼다. 아래 명령은 `generic`·`nextjs` 원본에 있는 대괄호 선택지와 검증 안내 문장을 루트의 일반 지침 파일 세 곳에서 찾는다. 링크나 하위 디렉터리는 따라가지 않는다.
+
+```bash
+./tooling/scripts/project.sh doctor /path/to/project --check-placeholders
+```
+
+`gap: AGENTS.md contains unresolved generic starter text`가 나오면 프로젝트 목적, 실제 기술, 작업 경계와 검증 방법을 확인해 필요한 항목을 채우고 나머지는 지운다. 같은 내용이 예시로 남아 있는 경우도 직접 확인한다. 출처를 남긴 `Starter source` 문구와 일반적인 Markdown 링크는 대상이 아니다. 현재 템플릿과 정확히 일치하는 문구만 찾으므로, 다른 버전의 초안이나 직접 쓴 지침의 정확성까지 판정하지 않는다.
+
+`--check-placeholders`를 추가하면 해당 문구가 남았을 때 `doctor`는 1, `inspect`는 0으로 끝난다. 옵션을 생략하면 기존 근거만 확인한다.
+
+검증 제목에는 `## 검증 방법`, `## 검증(CI)`처럼 단어 뒤에 공백이나 구분자를 쓸 수 있다. 붙여 쓴 `검증방법`과 `검증하기`, `검증ㆍ배포`의 가운뎃점, 전각 괄호와 콜론도 인식한다. 코드 울타리 안의 제목과 `VerificationSuite`, `검증대기열`, `검증방법론`, `검증되지 않은 아이디어`는 세지 않는다. 본문에만 있는 명령은 이 검사에서 확인하지 않는다.
+
+### 결과를 자동화 도구에서 읽기
+
+```bash
+./tooling/scripts/project.sh inspect /path/to/project --check-placeholders --json
+```
+
+`--json`은 표준 출력에 JSON 한 줄을 쓴다. `doctor`에도 같은 형식을 사용할 수 있다. 인자·경로·필수 도구 오류로 JSON이 없으면 점검 실패로 처리한다. 파일 경로 전체, 지침 본문, 명령 본문, 사용자 지정 스크립트의 세부 이름과 임의의 패키지 메타데이터는 JSON에 담지 않는다.
+
+| 버전 1의 키 | 의미 |
+| --- | --- |
+| `scope`, `commandsExecuted` | 점검 범위는 `project-root`다. 프로젝트 명령은 실행하지 않아 `false`다. |
+| `instructions`, `context` | 일반 지침 파일과 알려진 컨텍스트 디렉터리의 상대 이름 |
+| `selectedContext` | `--context` 생략 시 `null`, 사용 시 `directory`·`document` 또는 `missing`·`link`·`unsupported` 중 하나. 지정 경로는 기록하지 않는다. |
+| `linksSkipped`, `lockfiles` | 링크라서 건너뛴 항목과 확인한 일반 잠금 파일 |
+| `package` | `package.json`의 상태. `absent`, `link`, `unsupported`, `invalid`, `valid` 중 하나다. `valid`는 객체와 `scripts` 형식만 확인한 결과다. |
+| `verification.headings`, `verification.scriptGroups` | 검증 제목이 있는 파일과 스크립트 분류. `test:unit`과 `test:browser`는 `test` 하나로 요약한다. |
+| `placeholders` | 옵션을 생략하면 `null`, 사용하면 템플릿 문구가 남은 지침 파일 목록 |
+| `gaps` | 근거가 없는 `instructions`·`context`·`verification`, 잘못된 `package`와 선택 검사에서 확인한 `placeholders`. 빈 목록이면 같은 옵션의 `doctor`가 0으로 끝난다. |
+
+예를 들어 기본 위치가 없어도 `--context docs/설계.md`가 확인되면 `context`는 빈 목록이고 `selectedContext`는 `document`다. 이 경우 `gaps`에는 `context`가 포함되지 않는다. `gaps`가 비어 있어도 빌드와 테스트 결과는 별도 검사에서 확인한다.
 
 ## 미리보기와 명시적 초기화
 
@@ -58,7 +104,7 @@ FSD를 채택한 프로젝트는 생성된 `AGENTS.md`에 실제 레이어와 �
 $ project.sh doctor /path/to/project
 gap: no regular project-local instruction file
 gap: no context directory at .ai-context, docs/context, or docs/architecture; inspect project-specific references manually
-gap: no verification heading or recognized package script; record actual project checks
+gap: no verification heading or recognized package script. Record project checks under "## Verification" or "## 검증 방법".
 # exit 1
 
 $ project.sh init /path/to/project --apply

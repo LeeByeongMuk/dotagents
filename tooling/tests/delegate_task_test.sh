@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as tmp:
     work.mkdir()
     log = work / "calls"
     # No live Herdr socket, provider CLI, credentials, or user config in this environment.
-    env = dict(HOME=str(root), PATH=str(root), HERDR_ENV="1")
+    env = dict(HOME=str(root), PATH=str(root), HERDR_ENV="1", HERDR_WORKSPACE_ID="w3", HERDR_PANE_ID="w3:p6")
     stub = root / "herdr"
     stub.write_text(f"#!{sys.executable}\n" + r'''
 import json, os, sys
@@ -28,9 +28,15 @@ with open("calls", "a") as log:
     print(json.dumps(args), file=log)
 case = os.environ["CASE"]
 info = dict(pane_id="w3:p7", terminal_id="term-7", cwd=str(Path.cwd()), agent_status="idle")
+if case == "letter-pane": info["pane_id"] = "w3:pH"
+if case == "missing-dir": del info["cwd"]
 if args[:2] == ["pane", "split"]:
     if case == "malformed": sys.exit("broken split")
     if case == "bad-pane": info["pane_id"] = "--current"
+    if case == "other-workspace": info["pane_id"] = "wA:pH"
+    if case == "wrong-metadata": info["workspace_id"] = "w7"
+    if case == "current": info["pane_id"] = "w3:p6"
+    if case == "bad-suffix": info["pane_id"] = "w3:pH:other"
     if case == "occupied": info["agent"] = "claude"
     if case == "wrong-dir": info["cwd"] = "/"
     result = dict(type="pane_info", pane=info)
@@ -41,9 +47,11 @@ elif args[:2] == ["agent", "start"]:
     if case == "other-agent": info["agent"] = "codex"
     if case == "other-name": info["name"] = "unrelated"
     if case == "moved": info["pane_id"] = "w9:p3"
+    if case == "moved-workspace": info["workspace_id"] = "w7"
     if case == "missing-terminal": del info["terminal_id"]
     if case == "new-terminal": info["terminal_id"] = "term-8"
     if case == "changed-dir": info["cwd"] = "/"
+    if case == "lost-dir": del info["cwd"]
     result = dict(type="agent_started", agent=info, argv=args[8:])
 elif args[:2] == ["agent", "prompt"]:
     if case == "timeout": sys.exit("timeout " + args[3])
@@ -61,9 +69,11 @@ print(json.dumps(dict(result=result)))
     stub.chmod(0o755)
     brief = 'proof-only $(touch unexpected) "테스트" --run'
 
-    def invoke(*args, case="ok", reject=False, count=0, body=brief, inside=True):
+    def invoke(*args, case="ok", reject=False, count=0, body=brief, inside=True, workspace=True, caller="w3:p6"):
         log.unlink(missing_ok=True)
-        child = dict(env, CASE=case)
+        child = dict(env, CASE=case, HERDR_PANE_ID=caller)
+        if not workspace:
+            del child["HERDR_WORKSPACE_ID"]
         if not inside:
             del child["HERDR_ENV"]
         p = subprocess.run([sys.executable, "-IB", helper, *args], cwd=work, env=child,
@@ -114,11 +124,28 @@ print(json.dumps(dict(result=result)))
         assert calls[2][:3] == ["agent", "prompt", name] and calls[2][3].endswith(brief)
         assert calls[2][4:] == ["--wait", "--timeout", "120000"]
 
+    result, calls = invoke(*claude, "--model", "fable", "--run", case="letter-pane", count=3)
+    assert result["pane"] == "w3:pH" and calls[1][6] == "w3:pH"
+    readonly = (*claude, "--model", "fable", "--read-only")
+    preview = invoke(*readonly, inside=False)[0]
+    assert preview == dict(agent="claude", model="fable", effort="max", read_only=True)
+    result, calls = invoke(*readonly, "--run", case="letter-pane", count=3)
+    assert calls[1][8:] == ["--model", "fable", "--effort", "max", "--safe-mode", "--restricted",
+                            "--strict-mcp-config", "--disable-slash-commands", "--tools", "Read,Glob,Grep",
+                            "--permission-mode", "dontAsk"]
+    invoke(*agy, "--read-only", "--run", reject=True)
+    invoke(*readonly, "--run", case="missing-dir", reject=True, count=1)
+    invoke(*readonly, "--run", case="lost-dir", reject=True, count=2)
+    invoke(*readonly, "--run", case="letter-pane", workspace=False, count=3)
+    invoke(*readonly, "--run", case="other-workspace", workspace=False, reject=True, count=1)
+    for caller in ("", "w3:p6:extra", "wA:pH"):
+        invoke(*readonly, "--run", caller=caller, reject=True)
     # No prompt on startup failure, no retry or fallback after uncertain delivery.
-    for case in ("malformed", "bad-pane", "occupied", "wrong-dir"):
+    for case in ("malformed", "bad-pane", "bad-suffix", "current", "other-workspace",
+                 "wrong-metadata", "occupied", "wrong-dir"):
         invoke(*claude, "--run", case=case, reject=True, count=1)
     for case in ("start-blocked", "unready", "other-agent", "other-name", "moved",
-                 "missing-terminal", "new-terminal", "changed-dir"):
+                 "missing-terminal", "new-terminal", "changed-dir", "moved-workspace"):
         invoke(*claude, "--run", case=case, reject=True, count=2)
     for case in ("timeout", "bad-json", "blocked", "working", "unknown", "replaced"):
         invoke(*claude, "--run", case=case, reject=True, count=3)

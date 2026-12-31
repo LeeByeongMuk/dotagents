@@ -18,6 +18,9 @@ CHOICES = {
     "complex": ("opus", "max", "high"),
     "review": ("opus", "max", "high"),
 }
+READ_ONLY_CLAUDE = ("--safe-mode", "--restricted", "--strict-mcp-config",
+                    "--disable-slash-commands", "--tools", "Read,Glob,Grep",
+                    "--permission-mode", "dontAsk")
 
 
 def select(args, parser):
@@ -34,7 +37,12 @@ def select(args, parser):
             parser.error("unsupported agy effort")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", model):
         parser.error("invalid model ID")
-    return dict(agent=args.agent, model=model, effort=effort)
+    plan = dict(agent=args.agent, model=model, effort=effort)
+    if args.read_only:
+        if args.agent != "claude":
+            parser.error("--read-only requires Claude Code with restricted mode")
+        plan["read_only"] = True
+    return plan
 
 
 def herdr(*args, timeout=40):
@@ -52,27 +60,47 @@ def herdr(*args, timeout=40):
 
 def dispatch(plan, prompt):
     cwd = Path.cwd()
+    read_only = plan.get("read_only", False)
+
+    def directory_matches(info):
+        directory = info.get("cwd")
+        if not directory:
+            return not read_only
+        return Path(directory).is_absolute() and Path(directory).resolve() == cwd
+
+    pane_id = re.compile(r"(w[A-Za-z0-9]+):p[A-Za-z0-9]+")
+    caller = pane_id.fullmatch(os.environ.get("HERDR_PANE_ID", ""))
+    if not caller or os.environ.get("HERDR_WORKSPACE_ID", caller[1]) != caller[1]:
+        raise RuntimeError("cannot identify the calling Herdr pane and workspace")
+    workspace = caller[1]
     created = herdr("pane", "split", "--current", "--direction", "right", "--no-focus",
                     "--cwd", str(cwd))["pane"]
     pane, terminal = created["pane_id"], created["terminal_id"]
-    if not isinstance(pane, str) or not re.fullmatch(r"w[0-9]+:p[0-9]+", pane):
+    # Herdr also uses letters in pane IDs. Keep the exact ID from the
+    # split and reject the caller's pane and other workspaces before start.
+    match = isinstance(pane, str) and pane_id.fullmatch(pane)
+    if (not match or pane == caller[0] or match[1] != workspace
+            or created.get("workspace_id", workspace) != workspace):
         raise RuntimeError("invalid pane ID")
     if not isinstance(terminal, str) or not terminal or created.get("agent"):
         raise RuntimeError("expected a new shell terminal")
     name = "task-" + secrets.token_hex(6)
     print(f"Herdr pane {pane}, agent {name}", file=sys.stderr, flush=True)
-    if created.get("cwd") and Path(created["cwd"]).resolve() != cwd:
+    if not directory_matches(created):
         raise RuntimeError("unexpected pane directory. No agent started.")
 
     def same_agent(info):
         return (info["pane_id"] == pane and info["terminal_id"] == terminal
+                and info.get("workspace_id", workspace) == workspace
                 and info["name"] == name and info.get("agent") in (None, plan["agent"]))
 
+    options = READ_ONLY_CLAUDE if read_only else ()
     started = herdr("agent", "start", name, "--kind", plan["agent"], "--pane", pane, "--",
-                    "--model", plan["model"], "--effort", plan["effort"])["agent"]
+                    "--model", plan["model"], "--effort", plan["effort"], *options)["agent"]
     if (not same_agent(started) or started["agent_status"] not in ("idle", "done")
             or started.get("interactive_ready") is False
-            or (started.get("cwd") and Path(started["cwd"]).resolve() != cwd)):
+            or (read_only and started.get("agent") != "claude")
+            or not directory_matches(started)):
         raise RuntimeError("new agent is not ready. No prompt sent.")
     # The unique alias expires with the agent. Never send input to a raw shell or reuse a pane.
     reply = herdr("agent", "prompt", name, prompt, "--wait", "--timeout", "120000",
@@ -93,6 +121,7 @@ def main():
     parser.add_argument("--task", required=True, choices=CHOICES)
     parser.add_argument("--model", help="model ID or alias, required for agy")
     parser.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "max"))
+    parser.add_argument("--read-only", action="store_true", help="limit Claude Code to file reads and search")
     parser.add_argument("--run", action="store_true", help="send one approved brief from stdin")
     args = parser.parse_args()
     plan = select(args, parser)
